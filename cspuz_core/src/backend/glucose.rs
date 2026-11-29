@@ -409,7 +409,9 @@ impl Solver {
     /// or `SolveResult::Unsat` with the unsatisfiable core (the subset of assumptions
     /// that is responsible for the unsatisfiability).
     pub fn solve_with_assumptions(&mut self, assumptions: &[Lit]) -> SolveResult<'_> {
-        let res = unsafe { Glucose_SolveWithAssumptions(self.ptr, assumptions.as_ptr(), assumptions.len() as i32) };
+        let res = unsafe {
+            Glucose_SolveWithAssumptions(self.ptr, assumptions.as_ptr(), assumptions.len() as i32)
+        };
         if res != 0 {
             SolveResult::Sat(unsafe { self.model() })
         } else {
@@ -578,18 +580,46 @@ extern "C-unwind" fn Glucose_CallCustomPropagatorCalcReason(
     );
     assert!(res.len() <= i32::MAX as usize);
     let num_var = unsafe { Glucose_NumVar(solver) };
-    let mut has_current_level = false;
-    for &lit in &res {
-        assert!(
-            lit.0 >= 0 && lit.var().0 < num_var,
-            "invalid reason literal"
-        );
-        assert_eq!(unsafe { Glucose_SolverValue(solver, lit) }, 0);
-        if unsafe { Glucose_DecisionLevel(solver) == Glucose_DecisionLevelOfLiteral(solver, lit) } {
-            has_current_level = true;
+
+    if p == LIT_UNDEF {
+        // A conflict has occurred.
+        // - Each of the literals in the reason must be valid and assigned to true.
+        // - The conflict must involve at least one literal from the current decision level.
+        let mut has_current_level = false;
+        for &lit in &res {
+            assert!(
+                lit.0 >= 0 && lit.var().0 < num_var,
+                "invalid reason literal"
+            );
+            assert_eq!(unsafe { Glucose_SolverValue(solver, lit) }, 0);
+            if unsafe {
+                Glucose_DecisionLevel(solver) == Glucose_DecisionLevelOfLiteral(solver, lit)
+            } {
+                has_current_level = true;
+            }
         }
+        assert!(res.is_empty() || has_current_level);
+    } else {
+        // p has been propagated.
+        // - Each of the literals in the reason must be valid and assigned to true.
+        // - Each of the literals in the reason should be from a decision level less than or equal to the decision level of p.
+        // - The reason must involve at least one literal from the decision level of p.
+        let mut has_current_level = false;
+        let p_level = unsafe { Glucose_DecisionLevelOfLiteral(solver, p) };
+        for &lit in &res {
+            assert!(
+                lit.0 >= 0 && lit.var().0 < num_var,
+                "invalid reason literal"
+            );
+            assert_eq!(unsafe { Glucose_SolverValue(solver, lit) }, 0);
+            let lit_level = unsafe { Glucose_DecisionLevelOfLiteral(solver, lit) };
+            assert!(lit_level <= p_level);
+            if lit_level == p_level {
+                has_current_level = true;
+            }
+        }
+        assert!(res.is_empty() || has_current_level);
     }
-    assert!(res.is_empty() || has_current_level);
 
     unsafe {
         Glucose_CustomPropagatorCopyReason(out_reason, res.len() as i32, res.as_ptr());

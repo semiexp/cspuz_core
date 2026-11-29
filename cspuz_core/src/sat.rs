@@ -193,7 +193,8 @@ pub unsafe trait CustomPropagator<T: SolverManipulator> {
     /// moment of the propagation.
     /// It should be noted that, during `calc_reason`, `solver.value(lit)` may return `Some(...)`
     /// for `lit` whose assignment has been undone.
-    /// Also, at least one literal in the returned vector must be from the current decision level.
+    /// Also, at least one literal in the returned vector must be from the current decision level
+    /// (if p is None), or from the decision level of `p` (if `p` is Some).
     /// Violating this rule causes undefined behavior.
     fn calc_reason(&mut self, solver: &mut T, p: Option<Lit>, extra: Option<Lit>) -> Vec<Lit>;
 
