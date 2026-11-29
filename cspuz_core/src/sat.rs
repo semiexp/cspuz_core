@@ -560,6 +560,16 @@ impl SAT {
         }
     }
 
+    pub fn solve_with_assumptions(&mut self, assumptions: &[Lit]) -> SATSolveResult<'_> {
+        match self {
+            SAT::Glucose(solver) => match solver.solve_with_assumptions(assumptions) {
+                glucose::SolveResult::Sat(model) => SATSolveResult::Sat(SATModel::Glucose(model)),
+                glucose::SolveResult::Unsat { core } => SATSolveResult::Unsat { core },
+            },
+            _ => panic!("solve_with_assumptions is supported only for the Glucose backend"),
+        }
+    }
+
     pub fn stats(&self) -> SATSolverStats {
         match self {
             SAT::Glucose(solver) => SATSolverStats {
@@ -597,6 +607,11 @@ pub enum SATModel<'a> {
     External(external::Model<'a>),
     #[cfg(feature = "backend-cadical")]
     CaDiCaL(cadical::Model<'a>),
+}
+
+pub enum SATSolveResult<'a> {
+    Sat(SATModel<'a>),
+    Unsat { core: Vec<Lit> },
 }
 
 impl SATModel<'_> {
