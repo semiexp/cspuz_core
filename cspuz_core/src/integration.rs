@@ -182,6 +182,10 @@ impl<'a> IntegratedSolver<'a> {
     }
 
     pub fn encode(&mut self) -> bool {
+        if self.csp.is_inconsistent() || self.norm.is_inconsistent() {
+            return false;
+        }
+
         let is_first = !self.already_used;
         self.already_used = true;
 
