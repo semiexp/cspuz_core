@@ -124,6 +124,7 @@ pub mod ringring;
 pub mod ripple;
 pub mod road_planning;
 pub mod roma;
+pub mod ruleofthree;
 pub mod sansaroad;
 pub mod sasahigane;
 pub mod school_trip;
