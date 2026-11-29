@@ -1324,4 +1324,99 @@ fn test_integration_binary_var2() {
     tester.check();
 }
 
+#[test]
+fn test_integration_solve_with_assumptions_simple() {
+    let mut solver = IntegratedSolver::new();
+
+    let x = solver.new_bool_var();
+    let y = solver.new_bool_var();
+
+    solver.add_expr(x.expr() | y.expr());
+
+    assert!(matches!(
+        solver.solve_with_assumptions(&[]),
+        SolveWithAssumptionsResult::Sat(_)
+    ));
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(x, false)]),
+        SolveWithAssumptionsResult::Sat(_)
+    ));
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(y, false)]),
+        SolveWithAssumptionsResult::Sat(_)
+    ));
+
+    {
+        let res = solver.solve_with_assumptions(&[(x, false), (y, false)]);
+        if let SolveWithAssumptionsResult::Unsat { core } = res {
+            assert_eq!(core.len(), 2);
+            assert!(core.contains(&(x, false)));
+            assert!(core.contains(&(y, false)));
+        } else {
+            panic!();
+        }
+    }
+
+    assert!(matches!(
+        solver.solve_with_assumptions(&[]),
+        SolveWithAssumptionsResult::Sat(_)
+    ));
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(x, false)]),
+        SolveWithAssumptionsResult::Sat(_)
+    ));
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(y, false)]),
+        SolveWithAssumptionsResult::Sat(_)
+    ));
+}
+
+#[test]
+fn test_integration_solve_with_assumptions_unconverted_vars() {
+    let mut solver = IntegratedSolver::new();
+
+    let x = solver.new_bool_var();
+    let y = solver.new_bool_var();
+    let z = solver.new_bool_var();
+
+    solver.add_expr(x.expr() | y.expr());
+
+    assert!(matches!(
+        solver.solve_with_assumptions(&[]),
+        SolveWithAssumptionsResult::Sat(_)
+    ));
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(x, false)]),
+        SolveWithAssumptionsResult::Sat(_)
+    ));
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(y, false)]),
+        SolveWithAssumptionsResult::Sat(_)
+    ));
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(z, false)]),
+        SolveWithAssumptionsResult::Sat(_)
+    ));
+
+    {
+        let res = solver.solve_with_assumptions(&[(z, true), (z, false)]);
+        if let SolveWithAssumptionsResult::Unsat { core } = res {
+            assert_eq!(core.len(), 2);
+            assert!(core.contains(&(z, true)));
+            assert!(core.contains(&(z, false)));
+        } else {
+            panic!();
+        }
+    }
+
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(z, false)]),
+        SolveWithAssumptionsResult::Sat(_)
+    ));
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(z, true)]),
+        SolveWithAssumptionsResult::Sat(_)
+    ));
+}
+
 mod fuzz;
