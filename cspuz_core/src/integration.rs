@@ -192,7 +192,7 @@ impl<'a> IntegratedSolver<'a> {
             );
         }
 
-        if self.csp.is_inconsistent() {
+        if self.csp.is_inconsistent() || self.norm.is_inconsistent() {
             return false;
         }
 
