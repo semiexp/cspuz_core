@@ -157,6 +157,7 @@ pub mod tamago_town;
 pub mod tapa;
 pub mod tasquare;
 pub mod tents;
+pub mod tetro_junction;
 mod tetrochain_common;
 pub mod tetrochain_ctb;
 pub mod tetrochain_k;
