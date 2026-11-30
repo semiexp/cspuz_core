@@ -58,6 +58,11 @@ fn decode_and_enumerate(
 ) -> Result<(Board, Vec<Board>), &'static str> {
     let url = std::str::from_utf8(url).map_err(|_| "failed to decode URL as UTF-8")?;
 
+    if let Some((kind, url)) = parse_penpa_edit_special_url(url) {
+        return puzzle::dispatch_penpa_edit_enumerate(kind, url, num_max_answers)
+            .unwrap_or(Err("unknown puzzle type"));
+    }
+
     let puzzle_kind = url_to_puzzle_kind(url).ok_or("puzzle type not detected")?;
 
     puzzle::dispatch_puzz_link_enumerate(&puzzle_kind, url, num_max_answers)
