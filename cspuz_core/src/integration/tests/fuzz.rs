@@ -748,12 +748,24 @@ fn run_fuzz_trials_parallel(base_seed: u64, num_trials: usize, config: FuzzTrial
 
 #[test]
 fn test_integration_fuzz_quick_assumptions() {
+    let config = Config::default();
+    if config.backend != Backend::Glucose {
+        println!("Skipping because backend is not Glucose");
+        return;
+    }
+
     run_assumptions_fuzz_trials(100, false);
 }
 
 #[test]
 #[ignore] // This test can take a long time to run
 fn test_integration_fuzz_long_assumptions() {
+    let config = Config::default();
+    if config.backend != Backend::Glucose {
+        println!("Skipping because backend is not Glucose");
+        return;
+    }
+
     run_assumptions_fuzz_trials(10000, true);
 }
 

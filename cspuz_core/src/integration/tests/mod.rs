@@ -2,6 +2,7 @@ use crate::csp::*;
 use crate::domain::Domain;
 use crate::integration::*;
 use crate::propagators::graph_division::GraphDivisionOptions;
+use crate::sat::Backend;
 
 struct IntegrationTester<'a> {
     original_constr: Vec<Stmt>,
@@ -1326,6 +1327,12 @@ fn test_integration_binary_var2() {
 
 #[test]
 fn test_integration_solve_with_assumptions_simple() {
+    let config = Config::default();
+    if config.backend != Backend::Glucose {
+        println!("Skipping because backend is not Glucose");
+        return;
+    }
+
     let mut solver = IntegratedSolver::new();
 
     let x = solver.new_bool_var();
@@ -1373,6 +1380,12 @@ fn test_integration_solve_with_assumptions_simple() {
 
 #[test]
 fn test_integration_solve_with_assumptions_unconverted_vars() {
+    let config = Config::default();
+    if config.backend != Backend::Glucose {
+        println!("Skipping because backend is not Glucose");
+        return;
+    }
+
     let mut solver = IntegratedSolver::new();
 
     let x = solver.new_bool_var();
