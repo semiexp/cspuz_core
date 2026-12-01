@@ -330,6 +330,7 @@ puzzle_list!(penpa_edit,
 
 pub mod double_lits;
 pub mod numlin;
+pub mod yoshi;
 
 pub fn dispatch_puzz_link(puzzle_kind: &str, url: &str) -> Option<Result<Board, &'static str>> {
     if let Some(res) = puzz_link::dispatch(puzzle_kind, url) {
@@ -374,6 +375,17 @@ pub fn dispatch_penpa_edit(puzzle_kind: &str, url: &str) -> Option<Result<Board,
     penpa_edit::dispatch(puzzle_kind, url)
 }
 
+pub fn dispatch_penpa_edit_enumerate(
+    puzzle_kind: &str,
+    url: &str,
+    num_max_answers: usize,
+) -> Option<Result<(Board, Vec<Board>), &'static str>> {
+    if puzzle_kind == "yoshi" {
+        return Some(yoshi::enumerate(url, num_max_answers));
+    }
+    penpa_edit::dispatch_enumerate(puzzle_kind, url, num_max_answers)
+}
+
 pub fn list_puzzles_for_solve() -> Vec<(String, String)> {
     let mut puzzles = Vec::new();
 
@@ -393,6 +405,11 @@ pub fn list_puzzles_for_enumerate() -> Vec<(String, String)> {
     let mut puzzles = Vec::new();
 
     puzzles.extend(puzz_link::list_puzzles_enumerate());
+    puzzles.extend(penpa_edit::list_puzzles_enumerate());
+    puzzles.push((
+        "Yoshi's Tetris".to_string(),
+        "ヨッシーのテトリス".to_string(),
+    ));
 
     puzzles.sort();
 
@@ -400,5 +417,11 @@ pub fn list_puzzles_for_enumerate() -> Vec<(String, String)> {
 }
 
 pub fn list_penpa_edit_puzzles() -> Vec<(String, String, String)> {
-    penpa_edit::list_puzzles_with_key()
+    let mut puzzles = penpa_edit::list_puzzles_with_key();
+    puzzles.push((
+        "yoshi".to_string(),
+        "Yoshi's Tetris".to_string(),
+        "ヨッシーのテトリス".to_string(),
+    ));
+    puzzles
 }
