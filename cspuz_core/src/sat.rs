@@ -193,7 +193,8 @@ pub unsafe trait CustomPropagator<T: SolverManipulator> {
     /// moment of the propagation.
     /// It should be noted that, during `calc_reason`, `solver.value(lit)` may return `Some(...)`
     /// for `lit` whose assignment has been undone.
-    /// Also, at least one literal in the returned vector must be from the current decision level.
+    /// Also, at least one literal in the returned vector must be from the current decision level
+    /// (if p is None), or from the decision level of `p` (if `p` is Some).
     /// Violating this rule causes undefined behavior.
     fn calc_reason(&mut self, solver: &mut T, p: Option<Lit>, extra: Option<Lit>) -> Vec<Lit>;
 
@@ -559,6 +560,16 @@ impl SAT {
         }
     }
 
+    pub fn solve_with_assumptions(&mut self, assumptions: &[Lit]) -> SATSolveResult<'_> {
+        match self {
+            SAT::Glucose(solver) => match solver.solve_with_assumptions(assumptions) {
+                glucose::SolveResult::Sat(model) => SATSolveResult::Sat(SATModel::Glucose(model)),
+                glucose::SolveResult::Unsat { core } => SATSolveResult::Unsat { core },
+            },
+            _ => panic!("solve_with_assumptions is supported only for the Glucose backend"),
+        }
+    }
+
     pub fn stats(&self) -> SATSolverStats {
         match self {
             SAT::Glucose(solver) => SATSolverStats {
@@ -596,6 +607,11 @@ pub enum SATModel<'a> {
     External(external::Model<'a>),
     #[cfg(feature = "backend-cadical")]
     CaDiCaL(cadical::Model<'a>),
+}
+
+pub enum SATSolveResult<'a> {
+    Sat(SATModel<'a>),
+    Unsat { core: Vec<Lit> },
 }
 
 impl SATModel<'_> {

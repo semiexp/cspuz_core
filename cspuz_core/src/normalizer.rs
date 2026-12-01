@@ -164,6 +164,9 @@ pub fn normalize(csp: &mut CSP, norm: &mut NormCSP, map: &mut NormalizeMap, conf
             if let Stmt::Expr(e) = constr {
                 if let BoolExpr::Iff(x, y) = e {
                     if let (Some(x), Some(y)) = (x.as_var(), y.as_var()) {
+                        if x == y {
+                            continue;
+                        }
                         match (env.map.get_bool_var(x), env.map.get_bool_var(y)) {
                             (Some(_), Some(_)) => (),
                             (Some(xl), None) => {
@@ -183,6 +186,9 @@ pub fn normalize(csp: &mut CSP, norm: &mut NormCSP, map: &mut NormalizeMap, conf
                     }
                 } else if let BoolExpr::Xor(x, y) = e {
                     if let (Some(x), Some(y)) = (x.as_var(), y.as_var()) {
+                        if x == y {
+                            continue;
+                        }
                         match (env.map.get_bool_var(x), env.map.get_bool_var(y)) {
                             (Some(_), Some(_)) => (),
                             (Some(xl), None) => {

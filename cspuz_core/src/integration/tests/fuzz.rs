@@ -2,7 +2,7 @@ use super::IntegrationTester;
 use crate::arithmetic::CmpOp;
 use crate::csp::Stmt;
 use crate::integration::*;
-use crate::sat::GraphDivisionMode;
+use crate::sat::{Backend, GraphDivisionMode};
 use std::collections::VecDeque;
 use std::env;
 use std::sync::{Arc, Mutex};
@@ -20,6 +20,13 @@ enum FuzzerGraphDivisionMode {
     None,
     CppImpl,
     RustImpl,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum FuzzerCheckMode {
+    AllAssignments,
+    EncodeOnly,
+    Assumptions,
 }
 
 struct Fuzzer {
@@ -68,9 +75,9 @@ impl Fuzzer {
         max_complexity: u32,
         log_encoding_mode: FuzzerLogEncodingMode,
         graph_division_mode: FuzzerGraphDivisionMode,
-        encode_only: bool,
+        check_mode: FuzzerCheckMode,
     ) {
-        let mut tester = IntegrationTester::with_config(Config {
+        let mut config = Config {
             use_log_encoding: !matches!(log_encoding_mode, FuzzerLogEncodingMode::Never),
             force_use_log_encoding: matches!(log_encoding_mode, FuzzerLogEncodingMode::Force),
             graph_division_mode: match graph_division_mode {
@@ -78,7 +85,13 @@ impl Fuzzer {
                 _ => GraphDivisionMode::Cpp,
             },
             ..Config::default()
-        });
+        };
+        if matches!(check_mode, FuzzerCheckMode::Assumptions) {
+            config.backend = Backend::Glucose;
+            config.use_constant_folding = self.next_u32(2) == 0;
+            config.merge_equivalent_variables = self.next_u32(2) == 0;
+        }
+        let mut tester = IntegrationTester::with_config(config);
 
         let mut bool_vars = vec![];
         for _ in 0..num_bool_vars {
@@ -141,13 +154,27 @@ impl Fuzzer {
             tester.add_constraint(stmt);
         }
 
-        if encode_only {
-            let _ = tester.solver.encode();
-            return;
-        }
-
-        if !tester.check_internal(true) {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match check_mode {
+            FuzzerCheckMode::EncodeOnly => {
+                let _ = tester.solver.encode();
+                true
+            }
+            FuzzerCheckMode::AllAssignments => tester.check_internal(true),
+            FuzzerCheckMode::Assumptions => self.check_with_assumptions(
+                &mut tester,
+                &bool_vars,
+                &int_vars,
+                max_complexity,
+                &mut stmt_descs,
+            ),
+        }));
+        if !matches!(result, Ok(true)) {
             eprintln!("Fuzzer failed!");
+            eprintln!("Constant folding: {}", config.use_constant_folding);
+            eprintln!(
+                "Merge equivalent variables: {}",
+                config.merge_equivalent_variables
+            );
             eprintln!("Num bool vars: {}", num_bool_vars);
             eprintln!("Int vars:");
             for desc in &int_var_descs {
@@ -157,8 +184,111 @@ impl Fuzzer {
             for desc in &stmt_descs {
                 eprintln!("- {}", desc);
             }
-            panic!();
+            match result {
+                Err(payload) => std::panic::resume_unwind(payload),
+                _ => panic!(),
+            }
         }
+    }
+
+    fn check_with_assumptions(
+        &mut self,
+        tester: &mut IntegrationTester<'_>,
+        bool_vars: &[BoolVar],
+        int_vars: &[IntVar],
+        max_complexity: u32,
+        stmt_descs: &mut Vec<String>,
+    ) -> bool {
+        // Compute the oracle before encoding consumes/optimizes the CSP.
+        let mut expected = crate::csp::test_utils::csp_all_assignments(&tester.solver.csp);
+        for round in 0..2 {
+            if round != 0 {
+                let stmt = self.random_stmt(bool_vars, int_vars, max_complexity);
+                expected.retain(|a| crate::csp::test_utils::is_stmt_satisfied(a, &stmt));
+                let mut buf = vec![];
+                stmt.pretty_print(&mut buf).unwrap();
+                stmt_descs.push(format!("[incremental] {}", String::from_utf8(buf).unwrap()));
+                tester.add_constraint(stmt);
+            }
+
+            let mut queries = vec![];
+            // Start with a nonempty query, including on a fresh solver. Exercise
+            // both polarities, duplicate literals, and contradictory assumptions.
+            for &var in bool_vars {
+                let value = self.next_u32(2) == 0;
+                queries.push(vec![(var, value)]);
+                queries.push(vec![(var, !value)]);
+                queries.push(vec![(var, value), (var, value)]);
+                queries.push(vec![(var, value), (var, !value)]);
+                queries.push(vec![]);
+            }
+            for _ in 0..8 {
+                let len = self.next_u32(2 * bool_vars.len() as u32 + 1);
+                let assumptions = (0..len)
+                    .map(|_| {
+                        let var = bool_vars[self.next_u32(bool_vars.len() as u32) as usize];
+                        (var, self.next_u32(2) == 0)
+                    })
+                    .collect();
+                queries.push(assumptions);
+            }
+            if !expected.is_empty() {
+                // Guarantee a satisfiable query whenever the base CSP is SAT.
+                let assignment = &expected[self.next_u32(expected.len() as u32) as usize];
+                queries.push(
+                    bool_vars
+                        .iter()
+                        .map(|&v| (v, assignment.get_bool(v).unwrap()))
+                        .collect(),
+                );
+            }
+            // Previous assumptions, including UNSAT ones, must not persist.
+            queries.push(vec![]);
+
+            for assumptions in queries {
+                let satisfies = |a: &Assignment, assumptions: &[(BoolVar, bool)]| {
+                    assumptions.iter().all(|&(v, b)| a.get_bool(v) == Some(b))
+                };
+                let expected_sat = expected.iter().any(|a| satisfies(a, &assumptions));
+                let passed = match tester.solver.solve_with_assumptions(&assumptions) {
+                    SolveWithAssumptionsResult::Sat(model) => {
+                        let mut actual = Assignment::new();
+                        for &var in bool_vars {
+                            actual.set_bool(var, model.get_bool(var));
+                        }
+                        for &var in int_vars {
+                            actual.set_int(var, model.get_int(var));
+                        }
+                        let passed = satisfies(&actual, &assumptions) && expected.contains(&actual);
+                        if !passed {
+                            eprintln!("Unexpected SAT model: {actual:?}");
+                        }
+                        passed
+                    }
+                    SolveWithAssumptionsResult::Unsat { core } => {
+                        // A core need not be minimal or have any particular order.
+                        let passed = !expected_sat
+                            && core.iter().all(|a| assumptions.contains(a))
+                            && !expected.iter().any(|a| satisfies(a, &core));
+                        if !passed {
+                            eprintln!(
+                                "Invalid UNSAT result: core={core:?}, expected_sat={expected_sat}"
+                            );
+                        }
+                        passed
+                    }
+                };
+                if !passed {
+                    eprintln!("Round: {round}, assumptions: {assumptions:?}");
+                    return false;
+                }
+            }
+            if tester.solver.solve().is_some() != !expected.is_empty() {
+                eprintln!("Unconditional solve disagrees with the oracle after round {round}");
+                return false;
+            }
+        }
+        true
     }
 
     fn random_stmt(
@@ -518,7 +648,7 @@ struct FuzzTrialConfig {
     mode: FuzzerLogEncodingMode,
     long_mode: bool,
     graph_division_mode: FuzzerGraphDivisionMode,
-    encode_only: bool,
+    check_mode: FuzzerCheckMode,
 }
 
 fn run_single_fuzz_trial(seed: u64, config: FuzzTrialConfig) {
@@ -526,7 +656,7 @@ fn run_single_fuzz_trial(seed: u64, config: FuzzTrialConfig) {
         mode: log_encoding_mode,
         long_mode,
         graph_division_mode,
-        encode_only,
+        check_mode,
     } = config;
     let mut fuzzer = Fuzzer::new(seed);
     let (num_bool_vars, num_int_vars, num_exprs, max_complexity) =
@@ -564,15 +694,27 @@ fn run_single_fuzz_trial(seed: u64, config: FuzzTrialConfig) {
             ),
         };
 
-    fuzzer.run_single_trial(
-        num_bool_vars,
-        num_int_vars,
-        num_exprs,
-        max_complexity,
-        log_encoding_mode,
-        graph_division_mode,
-        encode_only,
-    );
+    // Include unconstrained/sparsely constrained problems in assumptions fuzzing.
+    let num_exprs = if matches!(check_mode, FuzzerCheckMode::Assumptions) {
+        fuzzer.next_u32(6) as usize
+    } else {
+        num_exprs
+    };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        fuzzer.run_single_trial(
+            num_bool_vars,
+            num_int_vars,
+            num_exprs,
+            max_complexity,
+            log_encoding_mode,
+            graph_division_mode,
+            check_mode,
+        )
+    }));
+    if let Err(payload) = result {
+        eprintln!("Fuzzer seed: {seed}, config: {config:?}");
+        std::panic::resume_unwind(payload);
+    }
 }
 
 fn run_fuzz_trials_parallel(base_seed: u64, num_trials: usize, config: FuzzTrialConfig) {
@@ -605,6 +747,55 @@ fn run_fuzz_trials_parallel(base_seed: u64, num_trials: usize, config: FuzzTrial
 }
 
 #[test]
+fn test_integration_fuzz_quick_assumptions() {
+    let config = Config::default();
+    if config.backend != Backend::Glucose {
+        println!("Skipping because backend is not Glucose");
+        return;
+    }
+
+    run_assumptions_fuzz_trials(100, false);
+}
+
+#[test]
+#[ignore] // This test can take a long time to run
+fn test_integration_fuzz_long_assumptions() {
+    let config = Config::default();
+    if config.backend != Backend::Glucose {
+        println!("Skipping because backend is not Glucose");
+        return;
+    }
+
+    run_assumptions_fuzz_trials(10000, true);
+}
+
+fn run_assumptions_fuzz_trials(num_trials: usize, long_mode: bool) {
+    for (mode, graph_division_mode) in [
+        (FuzzerLogEncodingMode::Never, FuzzerGraphDivisionMode::None),
+        (FuzzerLogEncodingMode::Force, FuzzerGraphDivisionMode::None),
+        (
+            FuzzerLogEncodingMode::Never,
+            FuzzerGraphDivisionMode::CppImpl,
+        ),
+        (
+            FuzzerLogEncodingMode::Never,
+            FuzzerGraphDivisionMode::RustImpl,
+        ),
+    ] {
+        run_fuzz_trials_parallel(
+            0x45df1a9872bc603e,
+            num_trials,
+            FuzzTrialConfig {
+                mode,
+                long_mode,
+                graph_division_mode,
+                check_mode: FuzzerCheckMode::Assumptions,
+            },
+        );
+    }
+}
+
+#[test]
 fn test_integration_fuzz_quick_without_log_encoding() {
     run_fuzz_trials_parallel(
         0x9f6abcde12345678,
@@ -613,7 +804,7 @@ fn test_integration_fuzz_quick_without_log_encoding() {
             mode: FuzzerLogEncodingMode::Never,
             long_mode: false,
             graph_division_mode: FuzzerGraphDivisionMode::None,
-            encode_only: false,
+            check_mode: FuzzerCheckMode::AllAssignments,
         },
     );
 }
@@ -627,7 +818,7 @@ fn test_integration_fuzz_quick_with_log_encoding() {
             mode: FuzzerLogEncodingMode::Force,
             long_mode: false,
             graph_division_mode: FuzzerGraphDivisionMode::None,
-            encode_only: false,
+            check_mode: FuzzerCheckMode::AllAssignments,
         },
     );
 }
@@ -641,7 +832,7 @@ fn test_integration_fuzz_quick_with_log_encoding_encode_only() {
             mode: FuzzerLogEncodingMode::Force,
             long_mode: false,
             graph_division_mode: FuzzerGraphDivisionMode::None,
-            encode_only: true,
+            check_mode: FuzzerCheckMode::EncodeOnly,
         },
     );
 }
@@ -655,7 +846,7 @@ fn test_integration_fuzz_quick_graph_division_cpp() {
             mode: FuzzerLogEncodingMode::Never,
             long_mode: false,
             graph_division_mode: FuzzerGraphDivisionMode::CppImpl,
-            encode_only: false,
+            check_mode: FuzzerCheckMode::AllAssignments,
         },
     );
 }
@@ -669,7 +860,7 @@ fn test_integration_fuzz_quick_graph_division_rust() {
             mode: FuzzerLogEncodingMode::Never,
             long_mode: false,
             graph_division_mode: FuzzerGraphDivisionMode::RustImpl,
-            encode_only: false,
+            check_mode: FuzzerCheckMode::AllAssignments,
         },
     );
 }
@@ -682,7 +873,7 @@ fn test_integration_fuzz_quick_graph_division_rust_bad_seed() {
             mode: FuzzerLogEncodingMode::Never,
             long_mode: false,
             graph_division_mode: FuzzerGraphDivisionMode::RustImpl,
-            encode_only: false,
+            check_mode: FuzzerCheckMode::AllAssignments,
         },
     );
 }
@@ -705,7 +896,7 @@ fn test_integration_fuzz_long() {
                 mode,
                 long_mode: true,
                 graph_division_mode: FuzzerGraphDivisionMode::None,
-                encode_only: false,
+                check_mode: FuzzerCheckMode::AllAssignments,
             },
         );
     }
@@ -725,7 +916,7 @@ fn test_integration_fuzz_long_graph_division() {
                 mode: FuzzerLogEncodingMode::Never,
                 long_mode: false,
                 graph_division_mode: mode,
-                encode_only: false,
+                check_mode: FuzzerCheckMode::AllAssignments,
             },
         );
     }
