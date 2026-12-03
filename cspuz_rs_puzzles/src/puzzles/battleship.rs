@@ -38,7 +38,15 @@ pub fn solve_battleship(
     let is_ship = &solver.bool_var_2d((h, w));
     solver.add_answer_key_bool(is_ship);
 
-    polyomino_placement(&mut solver, is_ship, &pieces_merged, &cnts, &cnts, true);
+    polyomino_placement(
+        &mut solver,
+        is_ship,
+        &pieces_merged,
+        None,
+        &cnts,
+        &cnts,
+        true,
+    );
 
     for y in 0..h {
         if let Some(n) = &clue_horizontal[y] {

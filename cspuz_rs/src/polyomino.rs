@@ -8,6 +8,7 @@ pub fn polyomino_placement<T>(
     solver: &mut Solver,
     board: T,
     pieces: &[Polyomino],
+    given_piece_ids: Option<&[Vec<Option<usize>>]>,
     piece_count_min: &[usize],
     piece_count_max: &[usize],
     disallow_corner_touch: bool,
@@ -130,6 +131,35 @@ pub fn polyomino_placement<T>(
         }
     }
 
+    if let Some(given_piece_ids) = given_piece_ids {
+        let mut piece_ids_flat = vec![];
+        for i in 0..piece_transformations_ids_all.len() {
+            let mut ids = vec![];
+            for variant in &piece_transformations_ids_all[i] {
+                for row in variant {
+                    for &id in row {
+                        if let Some(id) = id {
+                            ids.push(id);
+                        }
+                    }
+                }
+            }
+            piece_ids_flat.push(ids);
+        }
+
+        for y in 0..h {
+            for x in 0..w {
+                if let Some(id) = given_piece_ids[y][x] {
+                    let mut inds = vec![];
+                    for &j in &piece_ids_flat[id] {
+                        inds.push(cell_state.at((y, x)).eq(j));
+                    }
+                    solver.add_expr(any(inds));
+                }
+            }
+        }
+    }
+
     for i in 0..pieces.len() {
         let mut inds = vec![];
         for y in 0..h {
@@ -141,8 +171,12 @@ pub fn polyomino_placement<T>(
                 inds.push(any(ind));
             }
         }
-        solver.add_expr(count_true(&inds).ge(piece_count_min[i] as i32));
-        solver.add_expr(count_true(&inds).le(piece_count_max[i] as i32));
+        if !piece_count_min.is_empty() {
+            solver.add_expr(count_true(&inds).ge(piece_count_min[i] as i32));
+        }
+        if !piece_count_max.is_empty() {
+            solver.add_expr(count_true(&inds).le(piece_count_max[i] as i32));
+        }
     }
 }
 
@@ -216,6 +250,10 @@ pub fn tetrominoes() -> Vec<Polyomino> {
         vec![vec![true, true, false], vec![false, true, true]],
         vec![vec![true, true], vec![true, true]],
     ]
+}
+
+pub fn pentominoes_ids() -> Vec<char> {
+    vec!['F', 'I', 'L', 'N', 'P', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z']
 }
 
 pub fn pentominoes() -> Vec<Polyomino> {
@@ -440,6 +478,7 @@ mod tests {
                 &mut solver,
                 board,
                 &pieces,
+                None,
                 &[1, 1],
                 &[1, 1],
                 disallow_corner_touch,
@@ -471,7 +510,7 @@ mod tests {
         let pieces = vec![vec![vec![true, true, true], vec![true, false, false]]];
         solver.add_expr(!board.at((1, 0)));
 
-        polyomino_placement(&mut solver, board, &pieces, &[2], &[2], true);
+        polyomino_placement(&mut solver, board, &pieces, None, &[2], &[2], true);
 
         let ans = solver.solve();
 
@@ -498,7 +537,7 @@ mod tests {
         ]];
         solver.add_expr(!board.at((0, 0)));
 
-        polyomino_placement(&mut solver, board, &pieces, &[1], &[1], true);
+        polyomino_placement(&mut solver, board, &pieces, None, &[1], &[1], true);
 
         let ans = solver.solve();
 
