@@ -115,6 +115,7 @@ pub mod nuritwin;
 pub mod paintarea;
 pub mod parrot_loop;
 pub mod pencils;
+pub mod pento_loop;
 pub mod polyominous;
 pub mod putteria;
 pub mod pyramid;
