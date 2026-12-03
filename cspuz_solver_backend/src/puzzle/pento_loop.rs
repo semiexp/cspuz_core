@@ -1,6 +1,6 @@
 use crate::board::{Board, BoardKind, Item, ItemKind};
 use crate::uniqueness::check_uniqueness;
-use cspuz_rs::polyomino::pentominoes_ids;
+use cspuz_rs_puzzles::polyomino::named_pentominoes;
 use cspuz_rs_puzzles::puzzles::pento_loop;
 
 pub fn solve(url: &str) -> Result<Board, &'static str> {
@@ -13,7 +13,7 @@ pub fn solve(url: &str) -> Result<Board, &'static str> {
     let ans = pento_loop::solve_pento_loop(&problem);
     let mut board = Board::new(BoardKind::Grid, height, width, check_uniqueness(&ans));
 
-    let piece_ids = pentominoes_ids();
+    let pieces = named_pentominoes();
     let mut skip_line = vec![vec![false; width]; height];
     for y in 0..height {
         for x in 0..width {
@@ -25,7 +25,7 @@ pub fn solve(url: &str) -> Result<Board, &'static str> {
                     x,
                     "black",
                     if id >= 0 {
-                        ItemKind::TextString(piece_ids[id as usize].to_string())
+                        ItemKind::TextString(pieces[id as usize].0.to_string())
                     } else {
                         ItemKind::Text("?")
                     },

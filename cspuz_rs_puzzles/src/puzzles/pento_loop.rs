@@ -1,8 +1,8 @@
 use crate::penpa_editor::{decode_penpa_editor_url, Item, PenpaEditorPuzzle};
+use crate::polyomino::{bbox, enumerate_variants, named_pentominoes};
 use crate::util;
 use cspuz_rs::graph;
-use cspuz_rs::polyomino::{pentominoes, pentominoes_ids, polyomino_placement};
-use cspuz_rs::solver::Solver;
+use cspuz_rs::solver::{all, any, Solver};
 
 pub fn solve_pento_loop(
     clues: &[Vec<Option<i32>>],
@@ -19,26 +19,48 @@ pub fn solve_pento_loop(
     solver.add_answer_key_bool(is_black);
     solver.add_expr(is_passed ^ is_black);
 
-    let mut given_piece_ids = vec![vec![None; w]; h];
+    let variants = named_pentominoes()
+        .into_iter()
+        .map(|(_, piece)| enumerate_variants(&piece))
+        .collect::<Vec<_>>();
     for y in 0..h {
         for x in 0..w {
             if let Some(id) = clues[y][x] {
                 solver.add_expr(is_black.at((y, x)));
                 if id >= 0 {
-                    given_piece_ids[y][x] = Some(id as usize);
+                    let mut cands = vec![];
+                    for piece in &variants[id as usize] {
+                        let (ph, pw) = bbox(piece);
+                        for &(py, px) in piece {
+                            if y < py || x < px {
+                                continue;
+                            }
+                            let oy = y - py;
+                            let ox = x - px;
+                            if oy + ph > h || ox + pw > w {
+                                continue;
+                            }
+
+                            // The component-size constraint below excludes extra black cells.
+                            let mut conditions = vec![];
+                            for &(dy, dx) in piece {
+                                conditions.push(is_black.at((oy + dy, ox + dx)));
+                            }
+                            cands.push(all(conditions));
+                        }
+                    }
+                    solver.add_expr(any(cands));
                 }
             }
         }
     }
-    polyomino_placement(
-        &mut solver,
-        is_black,
-        &pentominoes(),
-        Some(&given_piece_ids),
-        &[],
-        &[],
-        false,
-    );
+    let is_connected = graph::BoolInnerGridEdges::new(&mut solver, (h, w));
+    solver.add_expr(&is_connected.horizontal ^ (is_black.conv2d_and((2, 1))));
+    solver.add_expr(&is_connected.vertical ^ (is_black.conv2d_and((1, 2))));
+
+    let size = &solver.int_var_2d((h, w), 1, 5);
+    solver.add_expr(size.eq(is_black.ite(5, 1)));
+    graph::graph_division_2d(&mut solver, &size, &is_connected);
 
     solver
         .irrefutable_facts()
@@ -53,7 +75,7 @@ pub fn deserialize_problem(url: &str) -> Option<Problem> {
         _ => return None,
     };
 
-    let piece_ids = pentominoes_ids();
+    let pieces = named_pentominoes();
     let mut ret = vec![vec![None; decoded.width()]; decoded.height()];
     for y in 0..decoded.height() {
         for x in 0..decoded.width() {
@@ -67,7 +89,7 @@ pub fn deserialize_problem(url: &str) -> Option<Problem> {
                     let id = if c == '?' {
                         -1
                     } else {
-                        piece_ids.iter().position(|&id| id == c)? as i32
+                        pieces.iter().position(|&(name, _)| name == c)? as i32
                     };
                     if ret[y][x].replace(id).is_some() {
                         return None;
