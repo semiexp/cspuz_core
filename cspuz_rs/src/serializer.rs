@@ -1547,36 +1547,46 @@ where
     }
 }
 
-pub struct SizeDoubler<S> {
+/// Maps the context's height and width before delegating to the inner combinator.
+pub struct SizeMapper<S, F> {
     base_serializer: S,
+    mapper: F,
 }
 
-impl<S> SizeDoubler<S> {
-    pub fn new(base_serializer: S) -> SizeDoubler<S> {
-        SizeDoubler { base_serializer }
+impl<S, F> SizeMapper<S, F>
+where
+    F: Fn(usize, usize) -> (usize, usize),
+{
+    pub fn new(base_serializer: S, mapper: F) -> Self {
+        SizeMapper {
+            base_serializer,
+            mapper,
+        }
+    }
+
+    fn mapped_context(&self, ctx: &Context) -> Option<Context> {
+        let (height, width) = (self.mapper)(ctx.height?, ctx.width?);
+        Some(Context {
+            height: Some(height),
+            width: Some(width),
+            ..*ctx
+        })
     }
 }
 
-impl<S, T> Combinator<T> for SizeDoubler<S>
+impl<S, F, T> Combinator<T> for SizeMapper<S, F>
 where
     S: Combinator<T>,
+    F: Fn(usize, usize) -> (usize, usize),
 {
     fn serialize(&self, ctx: &Context, input: &[T]) -> Option<(usize, Vec<u8>)> {
-        let ctx = Context {
-            height: ctx.height.map(|a| a * 2 - 1),
-            width: ctx.width.map(|a| a * 2 - 1),
-            ..*ctx
-        };
-        self.base_serializer.serialize(&ctx, input)
+        self.base_serializer
+            .serialize(&self.mapped_context(ctx)?, input)
     }
 
     fn deserialize(&self, ctx: &Context, input: &[u8]) -> Option<(usize, Vec<T>)> {
-        let ctx = Context {
-            height: ctx.height.map(|a| a * 2 - 1),
-            width: ctx.width.map(|a| a * 2 - 1),
-            ..*ctx
-        };
-        self.base_serializer.deserialize(&ctx, input)
+        self.base_serializer
+            .deserialize(&self.mapped_context(ctx)?, input)
     }
 }
 
@@ -2600,6 +2610,19 @@ mod tests {
                 Some((1, Vec::from("x3x37x19x18x12")))
             );
         }
+    }
+
+    #[test]
+    fn test_size_mapper() {
+        let ctx = Context::sized(2, 3);
+        let combinator = SizeMapper::new(ContextBasedGrid::new(HexInt), |h, w| (w, h - 1));
+        let grids = vec![vec![vec![1], vec![2], vec![3]]];
+
+        assert_eq!(
+            combinator.serialize(&ctx, &grids),
+            Some((1, b"123".to_vec()))
+        );
+        assert_eq!(combinator.deserialize(&ctx, b"123"), Some((3, grids)));
     }
 
     #[test]
