@@ -10,8 +10,8 @@ use super::norm_csp::NormCSP;
 use super::normalizer::{normalize, NormalizeMap};
 use super::sat::{SATModel, SAT};
 use crate::domain::Domain;
+use crate::SolverOutcome;
 use std::cell::Cell;
-use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
 pub struct PerfStats {
@@ -365,9 +365,11 @@ impl<'a> IntegratedSolver<'a> {
     pub fn solve_with_assumptions(
         &mut self,
         assumptions: &[(BoolVar, bool)],
-    ) -> SolveWithAssumptionsResult<'_> {
+    ) -> SolverOutcome<Model<'_>> {
         if !self.encode() {
-            return SolveWithAssumptionsResult::Unsat { core: vec![] };
+            return SolverOutcome::Unsat {
+                assumption_indices: vec![],
+            };
         }
 
         let mut need_another_encode_round = false;
@@ -389,14 +391,16 @@ impl<'a> IntegratedSolver<'a> {
         }
         if need_another_encode_round {
             if !self.encode() {
-                return SolveWithAssumptionsResult::Unsat { core: vec![] };
+                return SolverOutcome::Unsat {
+                    assumption_indices: vec![],
+                };
             }
         }
 
-        let mut sat_lit_map = HashMap::<crate::sat::Lit, (BoolVar, bool)>::new();
+        let mut original_indices = vec![];
         let mut assumptions_sat_lits = vec![];
 
-        for &(var, value) in assumptions {
+        for (index, &(var, value)) in assumptions.iter().enumerate() {
             let normalized = self.normalize_map.get_bool_var_raw(var);
             match normalized {
                 ConvertedBoolVar::NotConverted => panic!(),
@@ -408,8 +412,8 @@ impl<'a> IntegratedSolver<'a> {
                             if value == v {
                                 continue;
                             } else {
-                                return SolveWithAssumptionsResult::Unsat {
-                                    core: vec![(var, value)],
+                                return SolverOutcome::Unsat {
+                                    assumption_indices: vec![index],
                                 };
                             }
                         }
@@ -419,26 +423,27 @@ impl<'a> IntegratedSolver<'a> {
                 ConvertedBoolVar::Lit(norm_lit) => {
                     let sat_lit = self.encode_map.get_bool_lit(norm_lit).unwrap();
                     let sat_lit = if value { sat_lit } else { !sat_lit };
-                    sat_lit_map.insert(sat_lit, (var, value));
+                    original_indices.push(index);
                     assumptions_sat_lits.push(sat_lit);
                 }
             }
         }
 
         match self.sat.solve_with_assumptions(&assumptions_sat_lits) {
-            crate::sat::SATSolveResult::Sat(model) => SolveWithAssumptionsResult::Sat(Model {
+            SolverOutcome::Sat(model) => SolverOutcome::Sat(Model {
                 csp: &self.csp,
                 normalize_map: &self.normalize_map,
                 norm_csp: &self.norm,
                 encode_map: &self.encode_map,
                 model,
             }),
-            crate::sat::SATSolveResult::Unsat { core } => {
-                let core = core
-                    .into_iter()
-                    .map(|lit| *sat_lit_map.get(&lit).unwrap())
-                    .collect();
-                SolveWithAssumptionsResult::Unsat { core }
+            SolverOutcome::Unsat {
+                mut assumption_indices,
+            } => {
+                for index in &mut assumption_indices {
+                    *index = original_indices[*index];
+                }
+                SolverOutcome::Unsat { assumption_indices }
             }
         }
     }
@@ -458,11 +463,6 @@ impl<'a> IntegratedSolver<'a> {
     pub fn perf_stats(&self) -> Option<PerfStats> {
         self.perf_stats.cloned()
     }
-}
-
-pub enum SolveWithAssumptionsResult<'a> {
-    Sat(Model<'a>),
-    Unsat { core: Vec<(BoolVar, bool)> },
 }
 
 pub struct AnswerIterator<'a> {

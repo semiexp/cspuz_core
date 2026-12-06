@@ -11,6 +11,7 @@ use crate::backend::glucose_rs;
 
 use crate::custom_constraints::PropagatorGenerator;
 use crate::propagators::graph_division::GraphDivisionOptions;
+use crate::SolverOutcome;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Var(pub(crate) i32);
@@ -560,11 +561,13 @@ impl SAT {
         }
     }
 
-    pub fn solve_with_assumptions(&mut self, assumptions: &[Lit]) -> SATSolveResult<'_> {
+    pub fn solve_with_assumptions(&mut self, assumptions: &[Lit]) -> SolverOutcome<SATModel<'_>> {
         match self {
             SAT::Glucose(solver) => match solver.solve_with_assumptions(assumptions) {
-                glucose::SolveResult::Sat(model) => SATSolveResult::Sat(SATModel::Glucose(model)),
-                glucose::SolveResult::Unsat { core } => SATSolveResult::Unsat { core },
+                SolverOutcome::Sat(model) => SolverOutcome::Sat(SATModel::Glucose(model)),
+                SolverOutcome::Unsat { assumption_indices } => {
+                    SolverOutcome::Unsat { assumption_indices }
+                }
             },
             _ => panic!("solve_with_assumptions is supported only for the Glucose backend"),
         }
@@ -607,11 +610,6 @@ pub enum SATModel<'a> {
     External(external::Model<'a>),
     #[cfg(feature = "backend-cadical")]
     CaDiCaL(cadical::Model<'a>),
-}
-
-pub enum SATSolveResult<'a> {
-    Sat(SATModel<'a>),
-    Unsat { core: Vec<Lit> },
 }
 
 impl SATModel<'_> {

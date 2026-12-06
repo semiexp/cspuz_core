@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ffi::{c_void, CString};
 use std::ops::Drop;
 use std::os::raw::c_char;
@@ -7,6 +8,7 @@ use crate::propagators::order_encoding_linear;
 use crate::sat::{
     CustomPropagator, GraphDivisionMode, Lit, OrderEncodingLinearMode, SolverManipulator, Var,
 };
+use crate::SolverOutcome;
 
 #[repr(C)]
 struct Opaque {
@@ -66,11 +68,6 @@ extern "C-unwind" {
     fn Glucose_Set_random_seed(solver: *mut Opaque, random_seed: f64);
     fn Glucose_Set_rnd_init_act(solver: *mut Opaque, rnd_init_act: i32);
     fn Glucose_Set_dump_analysis_info(solver: *mut Opaque, value: i32);
-}
-
-pub enum SolveResult<'a> {
-    Sat(Model<'a>),
-    Unsat { core: Vec<Lit> },
 }
 
 pub struct Solver {
@@ -405,22 +402,29 @@ impl Solver {
     }
 
     /// Solves the SAT problem with the given assumptions.
-    /// Returns `SolveResult::Sat` if the problem is satisfiable under the given assumptions,
-    /// or `SolveResult::Unsat` with the unsatisfiable core (the subset of assumptions
-    /// that is responsible for the unsatisfiability).
-    pub fn solve_with_assumptions(&mut self, assumptions: &[Lit]) -> SolveResult<'_> {
+    pub fn solve_with_assumptions(&mut self, assumptions: &[Lit]) -> SolverOutcome<Model<'_>> {
         let res = unsafe {
             Glucose_SolveWithAssumptions(self.ptr, assumptions.as_ptr(), assumptions.len() as i32)
         };
         if res != 0 {
-            SolveResult::Sat(unsafe { self.model() })
+            SolverOutcome::Sat(unsafe { self.model() })
         } else {
             let conflict_size = unsafe { Glucose_ConflictSize(self.ptr) };
-            let mut core = Vec::with_capacity(conflict_size as usize);
-            for i in 0..conflict_size {
-                core.push(!unsafe { Glucose_ConflictItem(self.ptr, i) });
+            // Glucose reports the negations of the conflicting assumptions.
+            let mut remaining: HashSet<_> = (0..conflict_size)
+                .map(|i| !unsafe { Glucose_ConflictItem(self.ptr, i) })
+                .collect();
+            let mut assumption_indices = Vec::with_capacity(remaining.len());
+            for (index, lit) in assumptions.iter().enumerate() {
+                if remaining.is_empty() {
+                    break;
+                }
+                if remaining.remove(lit) {
+                    assumption_indices.push(index);
+                }
             }
-            SolveResult::Unsat { core }
+            assert!(remaining.is_empty(), "conflict contains a non-assumption");
+            SolverOutcome::Unsat { assumption_indices }
         }
     }
 
@@ -775,22 +779,26 @@ mod tests {
             (x.as_lit(true), false, true),
         ] {
             match solver.solve_with_assumptions(&[assumption]) {
-                SolveResult::Sat(model) => {
+                SolverOutcome::Sat(model) => {
                     assert_eq!(model.assignment(x), expected_x);
                     assert_eq!(model.assignment(y), expected_y);
                 }
-                SolveResult::Unsat { core } => panic!("unexpected UNSAT: {core:?}"),
+                SolverOutcome::Unsat { assumption_indices } => {
+                    panic!("unexpected UNSAT: {assumption_indices:?}")
+                }
             }
         }
 
         // Clauses added after a solve remain in effect with empty assumptions.
         assert!(solver.add_clause(&[y.as_lit(true)]));
         match solver.solve_with_assumptions(&[]) {
-            SolveResult::Sat(model) => {
+            SolverOutcome::Sat(model) => {
                 assert!(model.assignment(x));
                 assert!(!model.assignment(y));
             }
-            SolveResult::Unsat { core } => panic!("unexpected UNSAT: {core:?}"),
+            SolverOutcome::Unsat { assumption_indices } => {
+                panic!("unexpected UNSAT: {assumption_indices:?}")
+            }
         }
     }
 
@@ -804,26 +812,28 @@ mod tests {
 
         let assumptions = [x.as_lit(false), y.as_lit(true), z.as_lit(false)];
         let core = match solver.solve_with_assumptions(&assumptions) {
-            SolveResult::Sat(_) => panic!("expected UNSAT"),
-            SolveResult::Unsat { core } => core,
+            SolverOutcome::Sat(_) => panic!("expected UNSAT"),
+            SolverOutcome::Unsat { assumption_indices } => assumption_indices,
         };
         // Check the polarity and sufficiency, without requiring a minimal core
         // or a particular ordering of its literals.
         assert!(!core.is_empty());
-        assert!(core.iter().all(|lit| assumptions.contains(lit)));
+        let core: Vec<_> = core.iter().map(|&index| assumptions[index]).collect();
         assert!(matches!(
             solver.solve_with_assumptions(&core),
-            SolveResult::Unsat { .. }
+            SolverOutcome::Unsat { .. }
         ));
 
         // An assumption conflict must not make the base problem UNSAT.
         assert!(solver.solve().is_some());
         match solver.solve_with_assumptions(&[x.as_lit(false), y.as_lit(false)]) {
-            SolveResult::Sat(model) => {
+            SolverOutcome::Sat(model) => {
                 assert!(model.assignment(x));
                 assert!(model.assignment(y));
             }
-            SolveResult::Unsat { core } => panic!("unexpected UNSAT: {core:?}"),
+            SolverOutcome::Unsat { assumption_indices } => {
+                panic!("unexpected UNSAT: {assumption_indices:?}")
+            }
         }
     }
 
@@ -835,20 +845,20 @@ mod tests {
         let negative = x.as_lit(true);
 
         match solver.solve_with_assumptions(&[positive, positive, negative]) {
-            SolveResult::Sat(_) => panic!("expected UNSAT"),
-            SolveResult::Unsat { core } => {
-                assert!(core.contains(&positive));
-                assert!(core.contains(&negative));
-                assert!(core.iter().all(|&lit| lit == positive || lit == negative));
+            SolverOutcome::Sat(_) => panic!("expected UNSAT"),
+            SolverOutcome::Unsat { assumption_indices } => {
+                assert_eq!(assumption_indices.len(), 2);
+                assert!(assumption_indices.contains(&0) || assumption_indices.contains(&1));
+                assert!(assumption_indices.contains(&2));
             }
         }
         assert!(matches!(
             solver.solve_with_assumptions(&[positive, positive]),
-            SolveResult::Sat(_)
+            SolverOutcome::Sat(_)
         ));
         assert!(matches!(
             solver.solve_with_assumptions(&[]),
-            SolveResult::Sat(_)
+            SolverOutcome::Sat(_)
         ));
     }
 
@@ -867,8 +877,10 @@ mod tests {
         // The base problem is UNSAT, so no assumptions are needed in the core.
         for assumptions in [vec![z.as_lit(false)], vec![]] {
             match solver.solve_with_assumptions(&assumptions) {
-                SolveResult::Sat(_) => panic!("expected UNSAT"),
-                SolveResult::Unsat { core } => assert!(core.is_empty()),
+                SolverOutcome::Sat(_) => panic!("expected UNSAT"),
+                SolverOutcome::Unsat { assumption_indices } => {
+                    assert!(assumption_indices.is_empty())
+                }
             }
         }
     }

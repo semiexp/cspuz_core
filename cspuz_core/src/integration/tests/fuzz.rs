@@ -251,7 +251,7 @@ impl Fuzzer {
                 };
                 let expected_sat = expected.iter().any(|a| satisfies(a, &assumptions));
                 let passed = match tester.solver.solve_with_assumptions(&assumptions) {
-                    SolveWithAssumptionsResult::Sat(model) => {
+                    SolverOutcome::Sat(model) => {
                         let mut actual = Assignment::new();
                         for &var in bool_vars {
                             actual.set_bool(var, model.get_bool(var));
@@ -265,14 +265,18 @@ impl Fuzzer {
                         }
                         passed
                     }
-                    SolveWithAssumptionsResult::Unsat { core } => {
+                    SolverOutcome::Unsat { assumption_indices } => {
                         // A core need not be minimal or have any particular order.
+                        let core: Option<Vec<_>> = assumption_indices
+                            .iter()
+                            .map(|&i| assumptions.get(i).copied())
+                            .collect();
                         let passed = !expected_sat
-                            && core.iter().all(|a| assumptions.contains(a))
-                            && !expected.iter().any(|a| satisfies(a, &core));
+                            && core
+                                .is_some_and(|core| !expected.iter().any(|a| satisfies(a, &core)));
                         if !passed {
                             eprintln!(
-                                "Invalid UNSAT result: core={core:?}, expected_sat={expected_sat}"
+                                "Invalid UNSAT result: indices={assumption_indices:?}, expected_sat={expected_sat}"
                             );
                         }
                         passed
