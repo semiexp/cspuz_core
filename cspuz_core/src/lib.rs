@@ -22,3 +22,13 @@ mod util;
 
 #[cfg(test)]
 mod test_utils;
+
+/// The result of solving under a slice of assumptions.
+pub enum SolverOutcome<M> {
+    Sat(M),
+    /// The assumptions at these zero-based input indices suffice to make the
+    /// problem unsatisfiable. The core may be empty and need not be minimal.
+    Unsat {
+        assumption_indices: Vec<usize>,
+    },
+}

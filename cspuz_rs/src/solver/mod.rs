@@ -18,6 +18,7 @@ pub use cspuz_core::integration::{
     reset_thread_local_perf_stats, thread_local_perf_stats, PerfStats,
 };
 pub use cspuz_core::propagators::graph_division::GraphDivisionOptions;
+pub use cspuz_core::SolverOutcome;
 
 use ndarray::NdArray;
 

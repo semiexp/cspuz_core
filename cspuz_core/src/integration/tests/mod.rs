@@ -1338,43 +1338,49 @@ fn test_integration_solve_with_assumptions_simple() {
     let x = solver.new_bool_var();
     let y = solver.new_bool_var();
 
+    let fixed = solver.new_bool_var();
+    solver.add_expr(fixed.expr());
     solver.add_expr(x.expr() | y.expr());
 
     assert!(matches!(
         solver.solve_with_assumptions(&[]),
-        SolveWithAssumptionsResult::Sat(_)
+        SolverOutcome::Sat(_)
     ));
     assert!(matches!(
         solver.solve_with_assumptions(&[(x, false)]),
-        SolveWithAssumptionsResult::Sat(_)
+        SolverOutcome::Sat(_)
     ));
     assert!(matches!(
         solver.solve_with_assumptions(&[(y, false)]),
-        SolveWithAssumptionsResult::Sat(_)
+        SolverOutcome::Sat(_)
     ));
 
     {
-        let res = solver.solve_with_assumptions(&[(x, false), (y, false)]);
-        if let SolveWithAssumptionsResult::Unsat { core } = res {
-            assert_eq!(core.len(), 2);
-            assert!(core.contains(&(x, false)));
-            assert!(core.contains(&(y, false)));
+        let res = solver.solve_with_assumptions(&[(fixed, true), (x, false), (y, false)]);
+        if let SolverOutcome::Unsat { assumption_indices } = res {
+            assert_eq!(assumption_indices.len(), 2);
+            assert!(assumption_indices.contains(&1));
+            assert!(assumption_indices.contains(&2));
         } else {
             panic!();
         }
     }
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(x, true), (fixed, false)]),
+        SolverOutcome::Unsat { assumption_indices } if assumption_indices == [1]
+    ));
 
     assert!(matches!(
         solver.solve_with_assumptions(&[]),
-        SolveWithAssumptionsResult::Sat(_)
+        SolverOutcome::Sat(_)
     ));
     assert!(matches!(
         solver.solve_with_assumptions(&[(x, false)]),
-        SolveWithAssumptionsResult::Sat(_)
+        SolverOutcome::Sat(_)
     ));
     assert!(matches!(
         solver.solve_with_assumptions(&[(y, false)]),
-        SolveWithAssumptionsResult::Sat(_)
+        SolverOutcome::Sat(_)
     ));
 }
 
@@ -1396,27 +1402,27 @@ fn test_integration_solve_with_assumptions_unconverted_vars() {
 
     assert!(matches!(
         solver.solve_with_assumptions(&[]),
-        SolveWithAssumptionsResult::Sat(_)
+        SolverOutcome::Sat(_)
     ));
     assert!(matches!(
         solver.solve_with_assumptions(&[(x, false)]),
-        SolveWithAssumptionsResult::Sat(_)
+        SolverOutcome::Sat(_)
     ));
     assert!(matches!(
         solver.solve_with_assumptions(&[(y, false)]),
-        SolveWithAssumptionsResult::Sat(_)
+        SolverOutcome::Sat(_)
     ));
     assert!(matches!(
         solver.solve_with_assumptions(&[(z, false)]),
-        SolveWithAssumptionsResult::Sat(_)
+        SolverOutcome::Sat(_)
     ));
 
     {
         let res = solver.solve_with_assumptions(&[(z, true), (z, false)]);
-        if let SolveWithAssumptionsResult::Unsat { core } = res {
-            assert_eq!(core.len(), 2);
-            assert!(core.contains(&(z, true)));
-            assert!(core.contains(&(z, false)));
+        if let SolverOutcome::Unsat { assumption_indices } = res {
+            assert_eq!(assumption_indices.len(), 2);
+            assert!(assumption_indices.contains(&0));
+            assert!(assumption_indices.contains(&1));
         } else {
             panic!();
         }
@@ -1424,11 +1430,11 @@ fn test_integration_solve_with_assumptions_unconverted_vars() {
 
     assert!(matches!(
         solver.solve_with_assumptions(&[(z, false)]),
-        SolveWithAssumptionsResult::Sat(_)
+        SolverOutcome::Sat(_)
     ));
     assert!(matches!(
         solver.solve_with_assumptions(&[(z, true)]),
-        SolveWithAssumptionsResult::Sat(_)
+        SolverOutcome::Sat(_)
     ));
 }
 
