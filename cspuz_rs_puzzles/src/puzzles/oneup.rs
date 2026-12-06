@@ -1,3 +1,4 @@
+use crate::penpa_editor::{decode_penpa_editor_url, Item, PenpaEditorPuzzle};
 use cspuz_rs::graph;
 use cspuz_rs::solver::{IntVarArray1D, Solver};
 
@@ -38,6 +39,30 @@ pub fn solve_oneup(
     solver.irrefutable_facts().map(|f| f.get(num))
 }
 
-pub fn deserialize_problem(_url: &str) -> Option<graph::InnerGridEdges<Vec<Vec<bool>>>> {
-    todo!()
+pub fn deserialize_problem(url: &str) -> Option<graph::InnerGridEdges<Vec<Vec<bool>>>> {
+    let PenpaEditorPuzzle::Square(grid) = decode_penpa_editor_url(url).ok()? else {
+        return None;
+    };
+    let (h, w) = (grid.height(), grid.width());
+    if h == 0 || w == 0 {
+        return None;
+    }
+
+    let bold_line = Item::Line(2);
+    let mut horizontal = vec![vec![false; w]; h - 1];
+    for y in 1..h {
+        for x in 0..w {
+            horizontal[y - 1][x] = grid.get_horizontal_edge(y, x).contains(&bold_line);
+        }
+    }
+    let mut vertical = vec![vec![false; w - 1]; h];
+    for y in 0..h {
+        for x in 1..w {
+            vertical[y][x - 1] = grid.get_vertical_edge(y, x).contains(&bold_line);
+        }
+    }
+    Some(graph::InnerGridEdges {
+        horizontal,
+        vertical,
+    })
 }
