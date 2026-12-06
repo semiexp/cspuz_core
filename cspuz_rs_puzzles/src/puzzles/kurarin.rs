@@ -2,7 +2,7 @@ use crate::util;
 use cspuz_rs::graph;
 use cspuz_rs::serializer::{
     problem_to_url_with_context_pzprxs, url_to_problem, Choice, Combinator, Context,
-    ContextBasedGrid, MultiDigit, Size, SizeDoubler, Spaces,
+    ContextBasedGrid, MultiDigit, Size, SizeMapper, Spaces,
 };
 use cspuz_rs::solver::Solver;
 
@@ -66,10 +66,13 @@ pub fn solve_kurarin(
 type Problem = Vec<Vec<i32>>;
 
 fn combinator() -> impl Combinator<Problem> {
-    Size::new(SizeDoubler::new(ContextBasedGrid::new(Choice::new(vec![
-        Box::new(Spaces::new_with_repetition(0, 'g', 2)),
-        Box::new(MultiDigit::new(4, 2)),
-    ]))))
+    Size::new(SizeMapper::new(
+        ContextBasedGrid::new(Choice::new(vec![
+            Box::new(Spaces::new_with_repetition(0, 'g', 2)),
+            Box::new(MultiDigit::new(4, 2)),
+        ])),
+        |h, w| (h * 2 - 1, w * 2 - 1),
+    ))
 }
 
 pub fn serialize_problem(problem: &Problem) -> Option<String> {

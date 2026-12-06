@@ -2,7 +2,7 @@ use crate::util;
 use cspuz_rs::graph;
 use cspuz_rs::serializer::{
     problem_to_url_with_context, url_to_problem, Choice, Combinator, Context, ContextBasedGrid,
-    Map, NumSpaces, Size, SizeDoubler, Spaces,
+    Map, NumSpaces, Size, SizeMapper, Spaces,
 };
 use cspuz_rs::solver::Solver;
 
@@ -71,14 +71,17 @@ pub fn solve_nothree(clues: &[Vec<bool>]) -> Option<Vec<Vec<Option<bool>>>> {
 type Problem = Vec<Vec<bool>>;
 
 fn combinator() -> impl Combinator<Problem> {
-    Size::new(SizeDoubler::new(ContextBasedGrid::new(Choice::new(vec![
-        Box::new(Map::new(
-            NumSpaces::new(1, 7),
-            |x| if x { Some(Some(0)) } else { Some(None) },
-            |x| if x.is_some() { Some(true) } else { Some(false) },
-        )),
-        Box::new(Spaces::new(false, 'g')),
-    ]))))
+    Size::new(SizeMapper::new(
+        ContextBasedGrid::new(Choice::new(vec![
+            Box::new(Map::new(
+                NumSpaces::new(1, 7),
+                |x| if x { Some(Some(0)) } else { Some(None) },
+                |x| if x.is_some() { Some(true) } else { Some(false) },
+            )),
+            Box::new(Spaces::new(false, 'g')),
+        ])),
+        |h, w| (h * 2 - 1, w * 2 - 1),
+    ))
 }
 
 pub fn serialize_problem(problem: &Problem) -> Option<String> {
