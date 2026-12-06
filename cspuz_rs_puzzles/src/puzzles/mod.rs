@@ -83,6 +83,7 @@ pub mod letter_weights;
 pub mod lightandshadow;
 pub mod litherslink;
 pub mod lits;
+pub mod lixloop;
 pub mod lohkous;
 pub mod loop_common;
 pub mod loop_special;
