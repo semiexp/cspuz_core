@@ -102,6 +102,7 @@ pub mod nanro;
 pub mod narrowfence;
 pub mod nikakoku;
 pub mod nikoji;
+pub mod nikuzuke;
 pub mod nonogram;
 pub mod norinori;
 pub mod norinuri;
