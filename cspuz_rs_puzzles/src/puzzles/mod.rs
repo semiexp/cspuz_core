@@ -113,6 +113,7 @@ pub mod nuriloop;
 pub mod nurimaze;
 pub mod nurimisaki;
 pub mod nuritwin;
+pub mod oneup;
 pub mod paintarea;
 pub mod parrot_loop;
 pub mod pencils;
