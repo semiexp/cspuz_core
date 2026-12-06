@@ -1,3 +1,5 @@
+use cspuz_rs::graph::GridEdges;
+
 pub enum PenpaEditorPuzzle {
     Square(PenpaEditorSquare),
     Pyramid(PenpaEditorPyramid),
@@ -6,6 +8,7 @@ pub enum PenpaEditorPuzzle {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
     Fill(i32),
+    Line(i32),
     Symbol(Symbol),
     Text(Text),
 }
@@ -30,6 +33,7 @@ pub struct PenpaEditorSquare {
     width: usize,
     cells: Vec<Vec<Vec<Item>>>,
     vertices: Vec<Vec<Vec<Item>>>,
+    edges: GridEdges<Vec<Vec<Vec<Item>>>>,
 }
 
 impl PenpaEditorSquare {
@@ -39,6 +43,10 @@ impl PenpaEditorSquare {
             width,
             cells: vec![vec![vec![]; width]; height],
             vertices: vec![vec![vec![]; width + 1]; height + 1],
+            edges: GridEdges {
+                horizontal: vec![vec![vec![]; width]; height + 1],
+                vertical: vec![vec![vec![]; width + 1]; height],
+            },
         }
     }
 
@@ -64,6 +72,40 @@ impl PenpaEditorSquare {
 
     pub fn add_vertex_item(&mut self, y: usize, x: usize, item: Item) {
         self.vertices[y][x].push(item);
+    }
+
+    pub fn get_horizontal_edge(&self, y: usize, x: usize) -> &[Item] {
+        &self.edges.horizontal[y][x]
+    }
+
+    pub fn add_horizontal_edge_item(&mut self, y: usize, x: usize, item: Item) {
+        self.edges.horizontal[y][x].push(item);
+    }
+
+    pub fn get_vertical_edge(&self, y: usize, x: usize) -> &[Item] {
+        &self.edges.vertical[y][x]
+    }
+
+    pub fn add_vertical_edge_item(&mut self, y: usize, x: usize, item: Item) {
+        self.edges.vertical[y][x].push(item);
+    }
+
+    fn edge_items_at_point_mut(&mut self, id: usize) -> Option<&mut Vec<Item>> {
+        // Penpa numbers cells, vertices, horizontal midpoints, and vertical midpoints
+        // in successive blocks, each with the same padded row stride.
+        let stride = self.width + 4;
+        let block_size = stride * (self.height + 4);
+        let offset = id % block_size;
+        let row = offset / stride;
+        let col = offset % stride;
+        let (edges, top, left) = match id / block_size {
+            2 => (&mut self.edges.horizontal, 1, 2),
+            3 => (&mut self.edges.vertical, 2, 1),
+            _ => return None,
+        };
+        edges
+            .get_mut(row.checked_sub(top)?)?
+            .get_mut(col.checked_sub(left)?)
     }
 }
 
@@ -288,30 +330,31 @@ fn decode_penpa_editor_data_square(
     }
     {
         // texts
-        let symbol_data = &body["zN"];
-        if !symbol_data.is_object() {
+        let text_data = &body["zN"];
+        if !text_data.is_object() {
             return Err("Invalid cell data");
         }
-        for (k, v) in symbol_data.entries() {
+        for (k, v) in text_data.entries() {
             let ki = k.parse::<usize>().map_err(|_| "Invalid cell key")?;
             if !v.is_array() {
                 return Err("Invalid cell value");
             }
 
-            if let Some((y, x)) = cell_position(ki) {
+            let items = if let Some((y, x)) = cell_position(ki) {
+                Some(&mut ret.cells[y][x])
+            } else {
+                ret.edge_items_at_point_mut(ki)
+            };
+            if let Some(items) = items {
                 let text = v[0].as_str().ok_or("Invalid text")?.to_string();
                 let color_id = v[1].as_i32().ok_or("Invalid color_id")?;
                 let style = v[2].as_str().ok_or("Invalid style")?.to_string();
 
-                ret.add_cell_item(
-                    y,
-                    x,
-                    Item::Text(Text {
-                        color_id,
-                        text,
-                        style,
-                    }),
-                );
+                items.push(Item::Text(Text {
+                    color_id,
+                    text,
+                    style,
+                }));
             }
         }
     }
@@ -327,35 +370,48 @@ fn decode_penpa_editor_data_square(
                 return Err("Invalid cell value");
             }
 
-            if let Some((y, x)) = cell_position(ki) {
-                let color_id = v[0].as_i32().ok_or("Invalid color_id")?;
-                let name = v[1].as_str().ok_or("Invalid symbol_name")?.to_string();
-                let style_id = v[2].as_i32().ok_or("Invalid style_id")?;
-
-                ret.add_cell_item(
-                    y,
-                    x,
-                    Item::Symbol(Symbol {
-                        color_id,
-                        name,
-                        style_id,
-                    }),
-                );
+            let items = if let Some((y, x)) = cell_position(ki) {
+                Some(&mut ret.cells[y][x])
             } else if let Some((y, x)) = vertex_position(ki) {
+                Some(&mut ret.vertices[y][x])
+            } else {
+                ret.edge_items_at_point_mut(ki)
+            };
+            if let Some(items) = items {
                 let color_id = v[0].as_i32().ok_or("Invalid color_id")?;
                 let name = v[1].as_str().ok_or("Invalid symbol_name")?.to_string();
                 let style_id = v[2].as_i32().ok_or("Invalid style_id")?;
 
-                ret.add_vertex_item(
-                    y,
-                    x,
-                    Item::Symbol(Symbol {
-                        color_id,
-                        name,
-                        style_id,
-                    }),
-                );
+                items.push(Item::Symbol(Symbol {
+                    color_id,
+                    name,
+                    style_id,
+                }));
             }
+        }
+    }
+
+    // Grid lines are keyed by their two endpoints; single-point marks use a midpoint ID.
+    for (key, value) in body["zE"].entries() {
+        let parse_id = |s: &str| s.parse::<usize>().map_err(|_| "Invalid edge point");
+        let items = if let Some((a, b)) = key.split_once(',') {
+            let (Some((y1, x1)), Some((y2, x2))) =
+                (vertex_position(parse_id(a)?), vertex_position(parse_id(b)?))
+            else {
+                continue;
+            };
+            if y1 == y2 && x1.abs_diff(x2) == 1 {
+                Some(&mut ret.edges.horizontal[y1][x1.min(x2)])
+            } else if x1 == x2 && y1.abs_diff(y2) == 1 {
+                Some(&mut ret.edges.vertical[y1.min(y2)][x1])
+            } else {
+                None
+            }
+        } else {
+            ret.edge_items_at_point_mut(parse_id(key)?)
+        };
+        if let Some(items) = items {
+            items.push(Item::Line(value.as_i32().ok_or("Invalid edge style")?));
         }
     }
 
