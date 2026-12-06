@@ -428,6 +428,35 @@ impl<'a> Solver<'a> {
         self.solver.solve().map(|model| Model { model })
     }
 
+    /// Solves with each boolean variable set to the given value for this call only.
+    /// On UNSAT, `assumption_indices` contains zero-based indices into `assumptions`
+    /// whose entries together suffice for the contradiction. The core may be empty.
+    ///
+    /// Only the Glucose backend supports solving under assumptions.
+    pub fn solve_with_assumptions(
+        &mut self,
+        assumptions: impl AsRef<[(BoolVar, bool)]>,
+    ) -> SolverOutcome<Model<'_>> {
+        #[cfg(any(test, feature = "test-support"))]
+        if FORCE_SOLVER_FAIL.with(|cell| cell.get()) {
+            return SolverOutcome::Unsat {
+                assumption_indices: vec![],
+            };
+        }
+
+        let assumptions: Vec<_> = assumptions
+            .as_ref()
+            .iter()
+            .map(|(var, value)| (var.data.0, *value))
+            .collect();
+        match self.solver.solve_with_assumptions(&assumptions) {
+            SolverOutcome::Sat(model) => SolverOutcome::Sat(Model { model }),
+            SolverOutcome::Unsat { assumption_indices } => {
+                SolverOutcome::Unsat { assumption_indices }
+            }
+        }
+    }
+
     /// Returns a partial model containing each answer key variable whose value is the same across all possible models
     /// of the CSP instance. Each such variable is assigned its decided value in the returned model.
     ///
@@ -753,6 +782,44 @@ mod tests {
 
         solver.add_answer_key_bool(b0d);
         solver.add_answer_key_bool([b0d]);
+    }
+
+    #[test]
+    fn test_solve_with_assumptions() {
+        let mut solver = Solver::with_config(Config {
+            backend: cspuz_core::sat::Backend::Glucose,
+            ..Config::default()
+        });
+        let x = solver.bool_var();
+        let y = solver.bool_var();
+        solver.add_expr(&x | &y);
+
+        let assumptions = vec![(x.clone(), false), (y.clone(), false)];
+        match solver.solve_with_assumptions(&assumptions) {
+            SolverOutcome::Unsat {
+                mut assumption_indices,
+            } => {
+                assumption_indices.sort_unstable();
+                assert_eq!(assumption_indices, [0, 1]);
+            }
+            SolverOutcome::Sat(_) => panic!("expected UNSAT"),
+        }
+
+        match solver.solve_with_assumptions(&assumptions[..1]) {
+            SolverOutcome::Sat(model) => {
+                assert!(!model.get(&x));
+                assert!(model.get(&y));
+            }
+            SolverOutcome::Unsat { .. } => panic!("expected SAT"),
+        }
+        assert!(matches!(
+            solver.solve_with_assumptions(assumptions),
+            SolverOutcome::Unsat { .. }
+        ));
+        assert!(matches!(
+            solver.solve_with_assumptions([]),
+            SolverOutcome::Sat(_)
+        ));
     }
 
     #[test]
