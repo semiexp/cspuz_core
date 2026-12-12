@@ -41,6 +41,7 @@ pub mod disco;
 pub mod dominion;
 pub mod doppelblock;
 pub mod dotchi;
+pub mod dotchi2;
 pub mod double_lits;
 pub mod doubleback;
 pub mod easyasabc;
