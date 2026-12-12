@@ -146,14 +146,6 @@ fn add_projection(
         return;
     }
 
-    // On large, sparse boards the order encoding alone can take cubic
-    // space. Skip this redundant projection if its bits would cost more
-    // than 16 per corner on average. This is not a bound on any flow.
-    let bit_count: i64 = (0..n).map(|i| high[i] - low[i]).sum();
-    if bit_count > 16 * n as i64 {
-        return;
-    }
-
     let to_i32 = |v: i64| i32::try_from(v).expect("flow value outside IntVar range");
     let heights: Vec<_> = (0..n)
         .map(|i| solver.int_var(to_i32(low[i]), to_i32(high[i])))
