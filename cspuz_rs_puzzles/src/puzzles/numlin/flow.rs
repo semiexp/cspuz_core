@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use cspuz_rs::graph::BoolGridEdges;
-use cspuz_rs::solver::{BoolExpr, BoolVarArray1D, Solver, FALSE, TRUE};
+use cspuz_rs::solver::{BoolVarArray1D, Solver, FALSE};
 
 type Point = (usize, usize);
 
@@ -55,7 +55,7 @@ pub(super) fn add_constraints(
 }
 
 // Each arc (i -> j, d) means H[j] >= H[i] + d. Propagate bounds before
-// creating the order bits. A crossing of the bounds proves infeasibility.
+// creating the integer variables. Crossed bounds prove infeasibility.
 fn tighten_bounds(arcs: &[Vec<(usize, i64)>], low: &mut [i64], high: &mut [i64]) -> bool {
     loop {
         let mut changed = false;
@@ -154,33 +154,16 @@ fn add_projection(
         return;
     }
 
-    let bits: Vec<_> = (0..n)
-        .map(|i| solver.bool_var_1d((high[i] - low[i]) as usize))
+    let to_i32 = |v: i64| i32::try_from(v).expect("flow value outside IntVar range");
+    let heights: Vec<_> = (0..n)
+        .map(|i| solver.int_var(to_i32(low[i]), to_i32(high[i])))
         .collect();
-    let ge = |i: usize, t: i64| -> BoolExpr {
-        if t <= low[i] {
-            TRUE
-        } else if t > high[i] {
-            FALSE
-        } else {
-            bits[i].at((t - low[i] - 1) as usize).expr()
-        }
-    };
     for i in 0..n {
-        for t in low[i] + 1..=high[i] {
-            if t > low[i] + 1 {
-                solver.add_expr(ge(i, t).imp(ge(i, t - 1)));
-            }
-            for &(j, d) in &arcs[i] {
-                if t + d > low[j] {
-                    solver.add_expr(ge(i, t).imp(ge(j, t + d)));
-                }
-            }
+        for &(j, d) in &arcs[i] {
+            solver.add_expr(heights[j].ge(&heights[i] + to_i32(d)));
         }
-    }
-    for i in 0..n {
         for t in low[i]..=high[i] {
-            solver.add_expr(!ge(i, t) | ge(i, t + 1) | parity.at(i).iff(t % 2 != 0));
+            solver.add_expr(heights[i].eq(to_i32(t)).imp(parity.at(i).iff(t % 2 != 0)));
         }
     }
     for (i, j, offset, line) in links {
@@ -190,8 +173,6 @@ fn add_projection(
             let same = parity.at(i).iff(parity.at(j));
             solver.add_expr(line.iff(same.iff(offset % 2 != 0)));
         }
-        for t in low[i].min(low[j] - offset) + 1..=high[i].max(high[j] - offset) {
-            solver.add_expr(&line | ge(i, t).iff(ge(j, t + offset)));
-        }
+        solver.add_expr(line | heights[j].eq(&heights[i] + to_i32(offset)));
     }
 }

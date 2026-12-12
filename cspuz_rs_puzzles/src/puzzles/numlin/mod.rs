@@ -3,7 +3,7 @@ use cspuz_rs::graph;
 use cspuz_rs::serializer::{
     problem_to_url, url_to_problem, Choice, Combinator, Dict, Grid, HexInt, Optionalize, Spaces,
 };
-use cspuz_rs::solver::Solver;
+use cspuz_rs::solver::{Config, Solver};
 
 mod flow;
 mod propagator;
@@ -47,7 +47,16 @@ fn enumerate_with_encoding(
     encoding: Encoding,
 ) -> Vec<graph::BoolGridEdgesModel> {
     let (h, w) = util::infer_shape(clues);
-    let mut solver = Solver::new();
+    let mut solver = if encoding == Encoding::PathWithFlow {
+        // Encode the flow difference inequalities as binary clauses.
+        Solver::with_config(Config {
+            use_log_encoding: false, // Match Solver::new().
+            native_linear_encoding_terms: 0,
+            ..Config::default()
+        })
+    } else {
+        Solver::new()
+    };
 
     let is_line = graph::GridEdges::new(&mut solver, (h - 1, w - 1));
     solver.add_answer_key_bool(&is_line.horizontal);
