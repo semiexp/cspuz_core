@@ -331,6 +331,7 @@ puzzle_list!(penpa_edit,
     (pyramid_climbers, ["pyramid_climbers"], "Pyramid Climbers", "Pyramid Climbers"),
     (road_planning, ["road_planning"], "Road Planning", "道路計画"),
     (tetro_junction, ["tetro_junction"], "Tetro-Junction", "Tetro-Junction"),
+    (xsandwich, ["xsandwich"], "X-Sandwich", "X-Sandwich"),
 );
 
 pub mod double_lits;
