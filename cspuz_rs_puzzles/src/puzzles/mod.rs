@@ -177,6 +177,7 @@ pub mod usoone;
 pub mod walk_common;
 pub mod waterwalk;
 pub mod windows;
+pub mod xsandwich;
 pub mod yajikazu;
 pub mod yajilin;
 pub mod yajilin_regions;
