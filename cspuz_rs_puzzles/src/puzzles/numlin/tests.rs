@@ -63,6 +63,12 @@ fn answer_flat(answer: &graph::BoolGridEdgesModel) -> Vec<bool> {
     result
 }
 
+fn answer_set(answers: Vec<graph::BoolGridEdgesModel>) -> Vec<Vec<bool>> {
+    let mut result = answers.iter().map(answer_flat).collect::<Vec<_>>();
+    result.sort();
+    result
+}
+
 fn run_fuzz(height: usize, width: usize, seed: u64) {
     let problem =
         if let Some(problem) = instance_generator::generate_instance_by_csp(height, width, seed) {
@@ -70,25 +76,19 @@ fn run_fuzz(height: usize, width: usize, seed: u64) {
         } else {
             return;
         };
-    let csp_answers = enumerate_answers_numlin(&problem, usize::MAX);
-    let no_propagator_answers = enumerate_answers_numlin_impl(&problem, usize::MAX, false);
-    let numlin_answers = no_propagator_answers;
-
-    assert_eq!(csp_answers.len(), numlin_answers.len());
-
-    let mut csp_answers = csp_answers
-        .iter()
-        .map(|ans| answer_flat(ans))
-        .collect::<Vec<_>>();
-    csp_answers.sort();
-
-    let mut numlin_answers = numlin_answers
-        .iter()
-        .map(|ans| answer_flat(ans))
-        .collect::<Vec<_>>();
-    numlin_answers.sort();
-
-    assert_eq!(csp_answers, numlin_answers);
+    let expected = answer_set(enumerate_answers_numlin_impl(&problem, usize::MAX, false));
+    assert_eq!(
+        answer_set(enumerate_answers_numlin(&problem, usize::MAX)),
+        expected
+    );
+    assert_eq!(
+        answer_set(enumerate_with_encoding(
+            &problem,
+            usize::MAX,
+            Encoding::PathWithFlow
+        )),
+        expected
+    );
 }
 
 #[test]
@@ -110,4 +110,58 @@ fn test_numlin_fuzz_long() {
             run_fuzz(height, width, (seed_start + seed) as u64);
         }
     }
+}
+
+#[test]
+fn test_numlin_flow_projection() {
+    // The first pair changes orientation between the two projections.
+    // The shorter of the two solutions leaves most vertices unused.
+    let two = vec![
+        vec![None, Some(1), None, None],
+        vec![Some(1), Some(2), Some(2), None],
+        vec![None, None, None, None],
+    ];
+    let crossed = vec![
+        vec![Some(1), None, Some(2)],
+        vec![None, None, None],
+        vec![Some(2), None, Some(1)],
+    ];
+    let sparse = vec![
+        vec![Some(0), None, None],
+        vec![None, None, None],
+        vec![None, None, Some(0)],
+    ];
+    for (problem, count) in [(two, 2), (crossed, 0), (sparse, 1)] {
+        let solve = |encoding| answer_set(enumerate_with_encoding(&problem, usize::MAX, encoding));
+        let answers = solve(Encoding::PathWithFlow);
+        assert_eq!(answers.len(), count);
+        assert_eq!(answers, solve(Encoding::Reference));
+        assert_eq!(answers, solve(Encoding::Path));
+        assert_eq!(enumerate_answers_numlin(&problem, 2).len(), count);
+    }
+}
+
+#[test]
+fn test_numlin_flow_thin_boards() {
+    let row = vec![Some(1), None, None, Some(1)];
+    let column = row.iter().map(|&v| vec![v]).collect::<Vec<_>>();
+    for problem in [vec![row], column] {
+        let answers = enumerate_with_encoding(&problem, 2, Encoding::PathWithFlow);
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answer_flat(&answers[0]), vec![true; 3]);
+    }
+}
+
+// All fifteen paths have to cross each vertical cut, using its full capacity.
+#[test]
+fn test_numlin_saturated_cuts() {
+    let mut problem = vec![vec![None; 15]; 15];
+    for y in 0..15 {
+        problem[y][0] = Some(y as i32 + 1);
+        problem[y][14] = Some(y as i32 + 1);
+    }
+    let answers = enumerate_answers_numlin(&problem, 2);
+    assert_eq!(answers.len(), 1);
+    assert!(answers[0].horizontal.iter().flatten().all(|&v| v));
+    assert!(answers[0].vertical.iter().flatten().all(|&v| !v));
 }

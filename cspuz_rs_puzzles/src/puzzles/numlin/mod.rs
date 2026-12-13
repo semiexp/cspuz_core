@@ -3,8 +3,9 @@ use cspuz_rs::graph;
 use cspuz_rs::serializer::{
     problem_to_url, url_to_problem, Choice, Combinator, Dict, Grid, HexInt, Optionalize, Spaces,
 };
-use cspuz_rs::solver::Solver;
+use cspuz_rs::solver::{Config, Solver};
 
+mod flow;
 mod propagator;
 
 pub fn enumerate_answers_numlin(
@@ -14,6 +15,13 @@ pub fn enumerate_answers_numlin(
     enumerate_answers_numlin_impl(clues, num_max_answers, true)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Encoding {
+    Reference,
+    Path,
+    PathWithFlow,
+}
+
 pub fn enumerate_answers_numlin_impl(
     clues: &[Vec<Option<i32>>],
     num_max_answers: usize,
@@ -21,7 +29,34 @@ pub fn enumerate_answers_numlin_impl(
 ) -> Vec<graph::BoolGridEdgesModel> {
     let (h, w) = util::infer_shape(clues);
 
-    let mut solver = Solver::new();
+    // On small boards the extra encoding generally costs more than it
+    // saves. This crossover is a performance heuristic only.
+    let encoding = if !use_propagator {
+        Encoding::Reference
+    } else if h * w < 15 * 15 {
+        Encoding::Path
+    } else {
+        Encoding::PathWithFlow
+    };
+    enumerate_with_encoding(clues, num_max_answers, encoding)
+}
+
+fn enumerate_with_encoding(
+    clues: &[Vec<Option<i32>>],
+    num_max_answers: usize,
+    encoding: Encoding,
+) -> Vec<graph::BoolGridEdgesModel> {
+    let (h, w) = util::infer_shape(clues);
+    let mut solver = if encoding == Encoding::PathWithFlow {
+        // Encode the flow difference inequalities as binary clauses.
+        Solver::with_config(Config {
+            use_log_encoding: false, // Match Solver::new().
+            native_linear_encoding_terms: 0,
+            ..Config::default()
+        })
+    } else {
+        Solver::new()
+    };
 
     let is_line = graph::GridEdges::new(&mut solver, (h - 1, w - 1));
     solver.add_answer_key_bool(&is_line.horizontal);
@@ -79,6 +114,10 @@ pub fn enumerate_answers_numlin_impl(
         }
     }
 
+    if encoding == Encoding::PathWithFlow {
+        flow::add_constraints(&mut solver, clues, &is_line);
+    }
+
     let mut max_clue = 0;
     for y in 0..h {
         for x in 0..w {
@@ -112,7 +151,7 @@ pub fn enumerate_answers_numlin_impl(
         ),
     );
 
-    if use_propagator {
+    if encoding != Encoding::Reference {
         let mut values = vec![];
         for y in 0..h {
             for x in 0..(w - 1) {
