@@ -164,6 +164,7 @@ pub mod sukoro;
 pub mod tamago_town;
 pub mod tapa;
 pub mod tasquare;
+pub mod tentaisho;
 pub mod tents;
 pub mod tetro_junction;
 mod tetrochain_common;
