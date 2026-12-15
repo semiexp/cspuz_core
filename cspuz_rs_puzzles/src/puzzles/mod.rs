@@ -69,6 +69,7 @@ pub mod ichimaga;
 pub mod inverse_litso;
 pub mod isowatari;
 pub mod japanese_sums;
+pub mod jatahoku;
 pub mod juosan;
 pub mod kakuro;
 pub mod keywest;
