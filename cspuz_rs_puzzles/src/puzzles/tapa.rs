@@ -4,7 +4,7 @@ use cspuz_rs::serializer::{
     from_base36, problem_to_url, to_base36, url_to_problem, Choice, Combinator, Context, Grid,
     Optionalize, Spaces,
 };
-use cspuz_rs::solver::{all, any, count_true, Solver, FALSE};
+use cspuz_rs::solver::{all, any, count_true, BoolExprArray2D, Solver, FALSE};
 
 const EIGHT_NEIGHBORS: [(i32, i32); 8] = [
     (-1, -1),
@@ -24,8 +24,17 @@ pub fn solve_tapa(clues: &[Vec<Option<[i32; 4]>>]) -> Option<Vec<Vec<Option<bool
     let is_black = &solver.bool_var_2d((h, w));
     solver.add_answer_key_bool(is_black);
 
-    graph::active_vertices_connected_2d(&mut solver, is_black);
+    add_constraints(&mut solver, &is_black.expr(), clues);
+    solver.irrefutable_facts().map(|f| f.get(is_black))
+}
 
+pub(super) fn add_constraints(
+    solver: &mut Solver,
+    is_black: &BoolExprArray2D,
+    clues: &[Vec<Option<[i32; 4]>>],
+) {
+    let (h, w) = is_black.shape();
+    graph::active_vertices_connected_2d(solver, is_black);
     solver.add_expr(!is_black.conv2d_and((2, 2)));
 
     for y in 0..h {
@@ -103,8 +112,6 @@ pub fn solve_tapa(clues: &[Vec<Option<[i32; 4]>>]) -> Option<Vec<Vec<Option<bool
             }
         }
     }
-
-    solver.irrefutable_facts().map(|f| f.get(is_black))
 }
 
 struct TapaClueCombinator;
