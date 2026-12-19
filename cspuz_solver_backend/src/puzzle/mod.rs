@@ -298,6 +298,7 @@ puzzle_list!(puzz_link,
     (yajilin_regions, ["yajilin-regions"], "Yajilin (Regions)", "ヘヤジリン"),
     (yajisoko, ["yajisoko"], "Yajisan-Sokoban", "やじさん倉庫番"),
     (yinyang, ["yinyang"], "Yin-Yang", "しろまるくろまる"),
+    (yokeimoji, ["yokeimoji"], "Yokeimoji Cross", "余計文字クロス"),
 );
 
 #[rustfmt::skip]

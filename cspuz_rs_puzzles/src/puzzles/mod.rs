@@ -188,4 +188,5 @@ pub mod yajilin;
 pub mod yajilin_regions;
 pub mod yajisoko;
 pub mod yinyang;
+pub mod yokeimoji;
 pub mod yoshi;
