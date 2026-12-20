@@ -55,6 +55,7 @@ pub mod firewalk;
 pub mod forestwalk;
 pub mod geradeweg;
 pub mod gokigen;
+pub mod gravel;
 pub mod guidearrow;
 pub mod hashi;
 pub mod hebiichigo;
