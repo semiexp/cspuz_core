@@ -179,6 +179,7 @@ pub mod tricklayer;
 pub mod twinarea;
 pub mod urumi_spirals;
 pub mod usoone;
+pub mod uto;
 pub mod walk_common;
 pub mod waterwalk;
 pub mod windows;
