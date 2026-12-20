@@ -75,6 +75,7 @@ pub mod kakuro;
 pub mod keywest;
 pub mod knossos;
 pub mod koburin;
+pub mod korokoro;
 pub mod kouchoku;
 pub mod kropki;
 pub mod kropki_pairs;
