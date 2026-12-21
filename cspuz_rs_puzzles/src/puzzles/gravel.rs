@@ -1,8 +1,8 @@
 use crate::util;
 use cspuz_rs::graph;
 use cspuz_rs::serializer::{
-    problem_to_url_with_context_pzprxs, url_to_problem, Choice, Combinator, Context,
-    ContextBasedGrid, Dict, HexInt, Map, MultiDigit, Optionalize, Size, Spaces, Tuple2,
+    problem_to_url_with_context_pzprxs, url_to_problem, Choice, Choice2, Combinator, Context,
+    ContextBasedGrid, Dict, HexInt, Map, MultiDigit, Optionalize, Size, Spaces, Tuple3,
 };
 use cspuz_rs::solver::{int_constant, Solver};
 
@@ -16,6 +16,7 @@ pub enum GravelClue {
 pub fn solve_gravel(
     circles: &[Vec<GravelClue>],
     numbers: &[Vec<Option<i32>>],
+    holes: &Option<Vec<Vec<bool>>>,
 ) -> Option<(
     Vec<Vec<Option<bool>>>,
     graph::BoolInnerGridEdgesIrrefutableFacts,
@@ -30,8 +31,19 @@ pub fn solve_gravel(
     solver.add_answer_key_bool(&is_border.horizontal);
     solver.add_answer_key_bool(&is_border.vertical);
 
-    // Zero denotes black. Adjacent white cells of equal side length must be in the same square.
-    let side = &solver.int_var_2d((h, w), 0, h.min(w) as i32);
+    // A hole (-1) separates both black (0) and white (positive) runs and acts as a wall.
+    let mut ranges = vec![vec![(0, h.min(w) as i32); w]; h];
+    if let Some(holes) = holes {
+        assert_eq!(util::infer_shape(holes), (h, w));
+        for y in 0..h {
+            for x in 0..w {
+                if holes[y][x] {
+                    ranges[y][x] = (-1, -1);
+                }
+            }
+        }
+    }
+    let side = &solver.int_var_2d_from_ranges((h, w), &ranges);
     solver.add_expr(is_black.iff(side.eq(0)));
     solver.add_expr(
         is_border
@@ -63,6 +75,9 @@ pub fn solve_gravel(
     let mut sizes = vec![None; h * w];
     for y in 0..h {
         for x in 0..w {
+            if holes.as_ref().is_some_and(|holes| holes[y][x]) {
+                continue;
+            }
             let p = (y, x);
             let n = numbers[y][x].filter(|&n| n >= 0);
             match circles[y][x] {
@@ -119,10 +134,14 @@ pub fn solve_gravel(
         .map(|f| (f.get(is_black), f.get(&is_border)))
 }
 
-type Problem = (Vec<Vec<GravelClue>>, Vec<Vec<Option<i32>>>);
+type Problem = (
+    Vec<Vec<GravelClue>>,
+    Vec<Vec<Option<i32>>>,
+    Option<Vec<Vec<bool>>>,
+);
 
 fn combinator() -> impl Combinator<Problem> {
-    Size::new(Tuple2::new(
+    Size::new(Tuple3::new(
         ContextBasedGrid::new(Map::new(
             MultiDigit::new(3, 3),
             |c: GravelClue| {
@@ -144,6 +163,14 @@ fn combinator() -> impl Combinator<Problem> {
             Box::new(Spaces::new(None, 'g')),
             Box::new(Dict::new(Some(-1), ".")),
         ])),
+        Choice2::new(
+            Optionalize::new(ContextBasedGrid::new(Map::new(
+                MultiDigit::new(2, 5),
+                |x: bool| Some(if x { 1 } else { 0 }),
+                |n: i32| Some(n == 1),
+            ))),
+            Dict::new(None, ""),
+        ),
     ))
 }
 
@@ -170,13 +197,13 @@ mod tests {
         let mut numbers = vec![vec![None; 4]; 5];
         circles[4][0] = GravelClue::White;
         numbers[3][3] = Some(1);
-        (circles, numbers)
+        (circles, numbers, None)
     }
 
     #[test]
     fn test_gravel_problem() {
-        let (circles, numbers) = problem_for_tests();
-        let (is_black, borders) = solve_gravel(&circles, &numbers).unwrap();
+        let (circles, numbers, holes) = problem_for_tests();
+        let (is_black, borders) = solve_gravel(&circles, &numbers, &holes).unwrap();
         let expected = util::tests::to_option_bool_2d([
             [1, 0, 0, 0],
             [1, 0, 0, 0],

@@ -3,17 +3,23 @@ use crate::uniqueness::check_uniqueness;
 use cspuz_rs_puzzles::puzzles::gravel::{self, GravelClue};
 
 pub fn solve(url: &str) -> Result<Board, &'static str> {
-    let (circles, numbers) = gravel::deserialize_problem(url).ok_or("invalid url")?;
-    let ans = gravel::solve_gravel(&circles, &numbers);
+    let (circles, numbers, holes) = gravel::deserialize_problem(url).ok_or("invalid url")?;
+    let ans = gravel::solve_gravel(&circles, &numbers, &holes);
 
     let h = circles.len();
     let w = circles[0].len();
+    let is_valid = |y: usize, x: usize| !holes.as_ref().is_some_and(|holes| holes[y][x]);
     let mut board = Board::new(BoardKind::Empty, h + w, h + w, check_uniqueness(&ans));
 
     // Rotating clockwise by 45 degrees maps vertex (y, x) to (y + x, h - y + x).
     for y in 0..=h {
         for x in 0..w {
-            let (color, kind) = if y == 0 || y == h {
+            let above = y > 0 && is_valid(y - 1, x);
+            let below = y < h && is_valid(y, x);
+            if !above && !below {
+                continue;
+            }
+            let (color, kind) = if !above || !below {
                 ("black", ItemKind::Backslash)
             } else {
                 match ans.as_ref().and_then(|(_, b)| b.horizontal[y - 1][x]) {
@@ -27,7 +33,12 @@ pub fn solve(url: &str) -> Result<Board, &'static str> {
     }
     for y in 0..h {
         for x in 0..=w {
-            let (color, kind) = if x == 0 || x == w {
+            let left = x > 0 && is_valid(y, x - 1);
+            let right = x < w && is_valid(y, x);
+            if !left && !right {
+                continue;
+            }
+            let (color, kind) = if !left || !right {
                 ("black", ItemKind::Slash)
             } else {
                 match ans.as_ref().and_then(|(_, b)| b.vertical[y][x - 1]) {
@@ -42,6 +53,16 @@ pub fn solve(url: &str) -> Result<Board, &'static str> {
 
     for y in 0..h {
         for x in 0..w {
+            let vertex = |color, kind| Item {
+                y: (y + x + 1) * 2,
+                x: (h - y + x) * 2,
+                color,
+                kind,
+            };
+            if !is_valid(y, x) {
+                board.push(vertex("black", ItemKind::Cross));
+                continue;
+            }
             let (color, black) = match circles[y][x] {
                 GravelClue::Black => ("black", Some(true)),
                 GravelClue::White => ("black", Some(false)),
@@ -49,12 +70,6 @@ pub fn solve(url: &str) -> Result<Board, &'static str> {
                     "green",
                     ans.as_ref().and_then(|(is_black, _)| is_black[y][x]),
                 ),
-            };
-            let vertex = |color, kind| Item {
-                y: (y + x + 1) * 2,
-                x: (h - y + x) * 2,
-                color,
-                kind,
             };
             if let Some(b) = black {
                 board.push(vertex(
