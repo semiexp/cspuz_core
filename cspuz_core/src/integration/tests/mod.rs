@@ -2,6 +2,7 @@ use crate::csp::*;
 use crate::domain::Domain;
 use crate::integration::*;
 use crate::propagators::graph_division::GraphDivisionOptions;
+use crate::sat::Backend;
 
 struct IntegrationTester<'a> {
     original_constr: Vec<Stmt>,
@@ -1322,6 +1323,119 @@ fn test_integration_binary_var2() {
     tester.add_expr(a.eq(b));
 
     tester.check();
+}
+
+#[test]
+fn test_integration_solve_with_assumptions_simple() {
+    let config = Config::default();
+    if config.backend != Backend::Glucose {
+        println!("Skipping because backend is not Glucose");
+        return;
+    }
+
+    let mut solver = IntegratedSolver::new();
+
+    let x = solver.new_bool_var();
+    let y = solver.new_bool_var();
+
+    let fixed = solver.new_bool_var();
+    solver.add_expr(fixed.expr());
+    solver.add_expr(x.expr() | y.expr());
+
+    assert!(matches!(
+        solver.solve_with_assumptions(&[]),
+        SolverOutcome::Sat(_)
+    ));
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(x, false)]),
+        SolverOutcome::Sat(_)
+    ));
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(y, false)]),
+        SolverOutcome::Sat(_)
+    ));
+
+    {
+        let res = solver.solve_with_assumptions(&[(fixed, true), (x, false), (y, false)]);
+        if let SolverOutcome::Unsat { assumption_indices } = res {
+            assert_eq!(assumption_indices.len(), 2);
+            assert!(assumption_indices.contains(&1));
+            assert!(assumption_indices.contains(&2));
+        } else {
+            panic!();
+        }
+    }
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(x, true), (fixed, false)]),
+        SolverOutcome::Unsat { assumption_indices } if assumption_indices == [1]
+    ));
+
+    assert!(matches!(
+        solver.solve_with_assumptions(&[]),
+        SolverOutcome::Sat(_)
+    ));
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(x, false)]),
+        SolverOutcome::Sat(_)
+    ));
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(y, false)]),
+        SolverOutcome::Sat(_)
+    ));
+}
+
+#[test]
+fn test_integration_solve_with_assumptions_unconverted_vars() {
+    let config = Config::default();
+    if config.backend != Backend::Glucose {
+        println!("Skipping because backend is not Glucose");
+        return;
+    }
+
+    let mut solver = IntegratedSolver::new();
+
+    let x = solver.new_bool_var();
+    let y = solver.new_bool_var();
+    let z = solver.new_bool_var();
+
+    solver.add_expr(x.expr() | y.expr());
+
+    assert!(matches!(
+        solver.solve_with_assumptions(&[]),
+        SolverOutcome::Sat(_)
+    ));
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(x, false)]),
+        SolverOutcome::Sat(_)
+    ));
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(y, false)]),
+        SolverOutcome::Sat(_)
+    ));
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(z, false)]),
+        SolverOutcome::Sat(_)
+    ));
+
+    {
+        let res = solver.solve_with_assumptions(&[(z, true), (z, false)]);
+        if let SolverOutcome::Unsat { assumption_indices } = res {
+            assert_eq!(assumption_indices.len(), 2);
+            assert!(assumption_indices.contains(&0));
+            assert!(assumption_indices.contains(&1));
+        } else {
+            panic!();
+        }
+    }
+
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(z, false)]),
+        SolverOutcome::Sat(_)
+    ));
+    assert!(matches!(
+        solver.solve_with_assumptions(&[(z, true)]),
+        SolverOutcome::Sat(_)
+    ));
 }
 
 mod fuzz;

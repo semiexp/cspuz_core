@@ -11,6 +11,7 @@ use crate::backend::glucose_rs;
 
 use crate::custom_constraints::PropagatorGenerator;
 use crate::propagators::graph_division::GraphDivisionOptions;
+use crate::SolverOutcome;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Var(pub(crate) i32);
@@ -193,7 +194,8 @@ pub unsafe trait CustomPropagator<T: SolverManipulator> {
     /// moment of the propagation.
     /// It should be noted that, during `calc_reason`, `solver.value(lit)` may return `Some(...)`
     /// for `lit` whose assignment has been undone.
-    /// Also, at least one literal in the returned vector must be from the current decision level.
+    /// Also, at least one literal in the returned vector must be from the current decision level
+    /// (if p is None), or from the decision level of `p` (if `p` is Some).
     /// Violating this rule causes undefined behavior.
     fn calc_reason(&mut self, solver: &mut T, p: Option<Lit>, extra: Option<Lit>) -> Vec<Lit>;
 
@@ -556,6 +558,18 @@ impl SAT {
             SAT::External(solver) => SATModel::External(solver.model()),
             #[cfg(feature = "backend-cadical")]
             SAT::CaDiCaL(solver) => SATModel::CaDiCaL(solver.model()),
+        }
+    }
+
+    pub fn solve_with_assumptions(&mut self, assumptions: &[Lit]) -> SolverOutcome<SATModel<'_>> {
+        match self {
+            SAT::Glucose(solver) => match solver.solve_with_assumptions(assumptions) {
+                SolverOutcome::Sat(model) => SolverOutcome::Sat(SATModel::Glucose(model)),
+                SolverOutcome::Unsat { assumption_indices } => {
+                    SolverOutcome::Unsat { assumption_indices }
+                }
+            },
+            _ => panic!("solve_with_assumptions is supported only for the Glucose backend"),
         }
     }
 

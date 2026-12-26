@@ -3,7 +3,7 @@ use crate::util;
 use cspuz_rs::graph;
 use cspuz_rs::serializer::{
     problem_to_url_with_context, url_to_problem, Choice, Combinator, Context, ContextBasedGrid,
-    Dict, NumSpaces, Size, SizeDoubler, Spaces, Tuple2,
+    Dict, NumSpaces, Size, SizeMapper, Spaces, Tuple2,
 };
 use cspuz_rs::solver::{Solver, TRUE};
 
@@ -80,10 +80,13 @@ fn combinator() -> impl Combinator<Problem> {
             Box::new(Dict::new(true, "f/")),
             Box::new(Dict::new(false, "")),
         ]),
-        Size::new(SizeDoubler::new(ContextBasedGrid::new(Choice::new(vec![
-            Box::new(NumSpaces::new(1, 7)),
-            Box::new(Spaces::new(None, 'g')),
-        ])))),
+        Size::new(SizeMapper::new(
+            ContextBasedGrid::new(Choice::new(vec![
+                Box::new(NumSpaces::new(1, 7)),
+                Box::new(Spaces::new(None, 'g')),
+            ])),
+            |h, w| (h * 2 - 1, w * 2 - 1),
+        )),
     )
 }
 

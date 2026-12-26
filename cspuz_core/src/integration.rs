@@ -10,6 +10,7 @@ use super::norm_csp::NormCSP;
 use super::normalizer::{normalize, NormalizeMap};
 use super::sat::{SATModel, SAT};
 use crate::domain::Domain;
+use crate::SolverOutcome;
 use std::cell::Cell;
 
 #[derive(Clone, Debug)]
@@ -181,6 +182,10 @@ impl<'a> IntegratedSolver<'a> {
     }
 
     pub fn encode(&mut self) -> bool {
+        if self.csp.is_inconsistent() || self.norm.is_inconsistent() {
+            return false;
+        }
+
         let is_first = !self.already_used;
         self.already_used = true;
 
@@ -191,7 +196,7 @@ impl<'a> IntegratedSolver<'a> {
             );
         }
 
-        if self.csp.is_inconsistent() {
+        if self.csp.is_inconsistent() || self.norm.is_inconsistent() {
             return false;
         }
 
@@ -355,6 +360,92 @@ impl<'a> IntegratedSolver<'a> {
         self.record_perf_stats(|perf_stats| perf_stats.iterations.set(iterations));
 
         Some(assignment)
+    }
+
+    pub fn solve_with_assumptions(
+        &mut self,
+        assumptions: &[(BoolVar, bool)],
+    ) -> SolverOutcome<Model<'_>> {
+        if !self.encode() {
+            return SolverOutcome::Unsat {
+                assumption_indices: vec![],
+            };
+        }
+
+        let mut need_another_encode_round = false;
+        for &(var, _) in assumptions {
+            let normalized = self.normalize_map.get_bool_var_raw(var);
+            match normalized {
+                ConvertedBoolVar::NotConverted => {
+                    need_another_encode_round = true;
+                    self.add_prenormalize_var(var);
+                }
+                ConvertedBoolVar::Removed => (),
+                ConvertedBoolVar::Lit(norm_lit) => {
+                    if self.encode_map.get_bool_lit(norm_lit).is_none() {
+                        need_another_encode_round = true;
+                        self.add_prenormalize_var(var);
+                    }
+                }
+            }
+        }
+        if need_another_encode_round {
+            if !self.encode() {
+                return SolverOutcome::Unsat {
+                    assumption_indices: vec![],
+                };
+            }
+        }
+
+        let mut original_indices = vec![];
+        let mut assumptions_sat_lits = vec![];
+
+        for (index, &(var, value)) in assumptions.iter().enumerate() {
+            let normalized = self.normalize_map.get_bool_var_raw(var);
+            match normalized {
+                ConvertedBoolVar::NotConverted => panic!(),
+                ConvertedBoolVar::Removed => {
+                    let var_data = self.csp.get_bool_var_status(var);
+                    match var_data {
+                        BoolVarStatus::Infeasible => panic!(),
+                        BoolVarStatus::Fixed(v) => {
+                            if value == v {
+                                continue;
+                            } else {
+                                return SolverOutcome::Unsat {
+                                    assumption_indices: vec![index],
+                                };
+                            }
+                        }
+                        BoolVarStatus::Unfixed => panic!(),
+                    }
+                }
+                ConvertedBoolVar::Lit(norm_lit) => {
+                    let sat_lit = self.encode_map.get_bool_lit(norm_lit).unwrap();
+                    let sat_lit = if value { sat_lit } else { !sat_lit };
+                    original_indices.push(index);
+                    assumptions_sat_lits.push(sat_lit);
+                }
+            }
+        }
+
+        match self.sat.solve_with_assumptions(&assumptions_sat_lits) {
+            SolverOutcome::Sat(model) => SolverOutcome::Sat(Model {
+                csp: &self.csp,
+                normalize_map: &self.normalize_map,
+                norm_csp: &self.norm,
+                encode_map: &self.encode_map,
+                model,
+            }),
+            SolverOutcome::Unsat {
+                mut assumption_indices,
+            } => {
+                for index in &mut assumption_indices {
+                    *index = original_indices[*index];
+                }
+                SolverOutcome::Unsat { assumption_indices }
+            }
+        }
     }
 
     pub fn answer_iter(self, bool_vars: &[BoolVar], int_vars: &[IntVar]) -> AnswerIterator<'a> {

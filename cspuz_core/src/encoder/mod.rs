@@ -405,7 +405,7 @@ pub fn encode(norm: &mut NormCSP, sat: &mut SAT, map: &mut EncodeMap, config: &C
         config,
     };
 
-    for &var in &norm.prenormalize_vars {
+    for var in std::mem::take(&mut norm.prenormalize_vars) {
         env.convert_bool_lit(BoolLit::new(var, false));
     }
 

@@ -59,6 +59,22 @@ int32_t Glucose_Solve(Glucose::Solver* solver) {
     return solver->solve();
 }
 
+int32_t Glucose_SolveWithAssumptions(Glucose::Solver* solver, int32_t* lits, int32_t n_lits) {
+    Glucose::vec<Glucose::Lit> lits_vec;
+    for (int i = 0; i < n_lits; ++i) {
+        lits_vec.push(Glucose::Lit{lits[i]});
+    }
+    return solver->solve(lits_vec);
+}
+
+int32_t Glucose_ConflictSize(Glucose::Solver* solver) {
+    return solver->conflict.size();
+}
+
+int32_t Glucose_ConflictItem(Glucose::Solver* solver, int32_t index) {
+    return solver->conflict[index].x;
+}
+
 int32_t Glucose_NumVar(const Glucose::Solver* solver) {
     return solver->nVars();
 }

@@ -181,6 +181,8 @@ puzzle_list!(puzz_link,
     (disco, ["disco"], "Disconnection", "ディスコネクション"),
     (dominion, ["dominion"], "Dominion", "ドミニオン"),
     (doppelblock, ["doppelblock"], "Doppelblock", "ビトゥイーン・サム"),
+    (dotchi, ["dotchi"], "Dotchi-Loop", "ドッチループ"),
+    (dotchi2, ["dotchi2"], "Dotchi Dotchi Loop", "ドッチドッチループ"),
     (doubleback, ["doubleback"], "Double Back", "Double Back"),
     (easyasabc, ["easyasabc"], "Easy as ABC", "ABCプレース"),
     (energywalk, ["energywalk"], "Energy Walk", "Energy Walk"),
@@ -194,11 +196,13 @@ puzzle_list!(puzz_link,
     (fourcells, ["fourcells"], "Fourcells", "フォーセルズ"),
     (geradeweg, ["geradeweg"], "Geradeweg", "グラーデヴェグ"),
     (gokigen, ["gokigen"], "Slant", "ごきげんななめ"),
+    (gravel, ["gravel"], "Gravel", "Gravel"),
     (guidearrow, ["guidearrow"], "Guide Arrow", "ガイドアロー"),
     (hashi, ["hashi"], "Hashiwokakero", "橋をかけろ"),
     (hebiichigo, ["hebi"], "Hebi-Ichigo", "へびいちご"),
     (herugolf, ["herugolf"], "Herugolf", "ヘルゴルフ"),
     (heteromino, ["heteromino"], "Heteromino", "ヘテロミノ"),
+    (heyajirimisaki, ["heyajirimisaki"], "Heyajirimisaki", "へやジリみさき"),
     (heyawake, ["heyawake"], "Heyawake", "へやわけ", enumerable),
     (hitori, ["hitori"], "Hitori", "ひとりにしてくれ"),
     (icewalk, ["icewalk"], "Ice Walk", "アイスウォーク"),
@@ -206,18 +210,23 @@ puzzle_list!(puzz_link,
     (inverse_litso, ["invlitso"], "Inverse LITSO", "Inverse LITSO"),
     (isowatari, ["isowatari"], "Isowatari", "イソワタリ"),
     (japanese_sums, ["japanesesums"], "Japanese Sums", "Japanese Sums"),
+    (jatahoku, ["jatahoku"], "JaTaHoku", "JaTaHoku"),
+    (juosan, ["juosan"], "Juosan", "縦横さん"),
     (kakuro, ["kakuro"], "Kakuro", "カックロ"),
     (keywest, ["keywest"], "Key West", "キーウエスト"),
     (koburin, ["koburin"], "Koburin", "コブリン"),
+    (korokoro, ["korokoro"], "Korokoro Ball Place", "ころころボールプレース"),
     (kouchoku, ["kouchoku"], "Kouchoku", "交差は直交に限る"),
     (kropki, ["kropki"], "Kropki", "Kropki"),
     (kurarin, ["kurarin"], "Kurarin", "クラリン"),
     (kurodoko, ["kurodoko"], "Kurodoko", "黒どこ"),
+    (kuromenbun, ["kuromenbun"], "Kuromenbun", "クロメンブン"),
     (kurotto, ["kurotto"], "Kurotto", "クロット"),
     (lapaz, ["lapaz"], "La Paz", "La Paz"),
     (lightandshadow, ["lightshadow"], "Light and Shadow", "Light and Shadow"),
     (litherslink, ["lither"], "Litherslink", "Litherslink"),
     (lits, ["lits"], "LITS", "LITS"),
+    (lixloop, ["lixloop"], "LIX Loop", "LIX Loop"),
     (lohkous, ["lohkous"], "Lohkous", "Lohkous"),
     (loop_special, ["loopsp"], "Loop Special", "環状線スペシャル"),
     (masyu, ["masyu", "mashu"], "Masyu", "ましゅ"),
@@ -231,6 +240,7 @@ puzzle_list!(puzz_link,
     (nanro, ["nanro"], "Nanro", "ナンロー"),
     (narrowfence, ["narrow"], "Narrowfence", "Narrowfence"),
     (nikoji, ["nikoji"], "NIKOJI", "NIKOJI"),
+    (nikuzuke, ["nikuzuke"], "Nikuzuke", "にくづけ"),
     (nonogram, ["nonogram"], "Nonogram", "お絵かきロジック"),
     (norinori, ["norinori"], "Norinori", "のりのり"),
     (norinuri, ["norinuri"], "Norinori", "海苔ぬり"),
@@ -251,6 +261,7 @@ puzzle_list!(puzz_link,
     (ringring, ["ringring"], "Ring-Ring", "リングリング"),
     (ripple, ["ripple"], "Ripple Effect", "波及効果"),
     (roma, ["roma"], "Roma", "ろーま"),
+    (ruleofthree, ["ruleofthree"], "Rule of Three", "Rule of Three"),
     (sansaroad, ["sansaroad"], "Sansa Road", "サンサロード"),
     (sashigane, ["sashigane"], "Sashigane", "さしがね"),
     (school_trip, ["shugaku"], "School Trip", "修学旅行の夜"),
@@ -281,13 +292,17 @@ puzzle_list!(puzz_link,
     (tilecity, ["tilecity"], "Tile City", "タイルシティー"),
     (timebomb, ["timebomb"], "Time Bomb", "時限爆弾"),
     (tontonbeya, ["tontonbeya"], "Tontonbeya", "とんとんべや"),
+    (twinarea, ["twinarea"], "Twin Area", "ツインエリア"),
+    (urumi_spirals, ["urumi"], "Urumi Spirals", "Urumi Spirals"),
     (usoone, ["usoone"], "Usoone", "ウソワン"),
+    (uto, ["uto"], "UTO", "凹凸口"),
     (waterwalk, ["waterwalk"], "Water Walk", "ウォーターウォーク"),
     (yajikazu, ["yajikazu"], "Yajisan-Kazusan", "やじさんかずさん"),
     (yajilin, ["yajilin", "yajirin"], "Yajilin", "ヤジリン"),
     (yajilin_regions, ["yajilin-regions"], "Yajilin (Regions)", "ヘヤジリン"),
     (yajisoko, ["yajisoko"], "Yajisan-Sokoban", "やじさん倉庫番"),
     (yinyang, ["yinyang"], "Yin-Yang", "しろまるくろまる"),
+    (yokeimoji, ["yokeimoji"], "Yokeimoji Cross", "余計文字クロス"),
 );
 
 #[rustfmt::skip]
@@ -319,13 +334,19 @@ kudamono_puzzle_list!(kudamono,
 puzzle_list!(penpa_edit,
     (castle_walker, ["castle_walker"], "Castle Walker", "Castle Walker"),
     (exercise, ["exercise"], "Exercise", "Exercise"),
+    (nikakoku, ["nikakoku"], "Nikakoku", "Nikakoku"),
+    (oneup, ["oneup"], "One Up", "ワンナップ"),
+    (pento_loop, ["pento_loop"], "Pento Loop", "Pento Loop"),
     (pyramid, ["pyramid"], "Pyramid", "ピラミッド"),
     (pyramid_climbers, ["pyramid_climbers"], "Pyramid Climbers", "Pyramid Climbers"),
     (road_planning, ["road_planning"], "Road Planning", "道路計画"),
+    (tetro_junction, ["tetro_junction"], "Tetro-Junction", "Tetro-Junction"),
+    (xsandwich, ["xsandwich"], "X-Sandwich", "X-Sandwich"),
 );
 
 pub mod double_lits;
 pub mod numlin;
+pub mod yoshi;
 
 pub fn dispatch_puzz_link(puzzle_kind: &str, url: &str) -> Option<Result<Board, &'static str>> {
     if let Some(res) = puzz_link::dispatch(puzzle_kind, url) {
@@ -370,6 +391,17 @@ pub fn dispatch_penpa_edit(puzzle_kind: &str, url: &str) -> Option<Result<Board,
     penpa_edit::dispatch(puzzle_kind, url)
 }
 
+pub fn dispatch_penpa_edit_enumerate(
+    puzzle_kind: &str,
+    url: &str,
+    num_max_answers: usize,
+) -> Option<Result<(Board, Vec<Board>), &'static str>> {
+    if puzzle_kind == "yoshi" {
+        return Some(yoshi::enumerate(url, num_max_answers));
+    }
+    penpa_edit::dispatch_enumerate(puzzle_kind, url, num_max_answers)
+}
+
 pub fn list_puzzles_for_solve() -> Vec<(String, String)> {
     let mut puzzles = Vec::new();
 
@@ -389,6 +421,11 @@ pub fn list_puzzles_for_enumerate() -> Vec<(String, String)> {
     let mut puzzles = Vec::new();
 
     puzzles.extend(puzz_link::list_puzzles_enumerate());
+    puzzles.extend(penpa_edit::list_puzzles_enumerate());
+    puzzles.push((
+        "Yoshi's Tetris".to_string(),
+        "ヨッシーのテトリス".to_string(),
+    ));
 
     puzzles.sort();
 
@@ -396,5 +433,11 @@ pub fn list_puzzles_for_enumerate() -> Vec<(String, String)> {
 }
 
 pub fn list_penpa_edit_puzzles() -> Vec<(String, String, String)> {
-    penpa_edit::list_puzzles_with_key()
+    let mut puzzles = penpa_edit::list_puzzles_with_key();
+    puzzles.push((
+        "yoshi".to_string(),
+        "Yoshi's Tetris".to_string(),
+        "ヨッシーのテトリス".to_string(),
+    ));
+    puzzles
 }

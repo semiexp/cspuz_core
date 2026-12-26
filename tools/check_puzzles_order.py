@@ -28,7 +28,7 @@ def main() -> None:
             is_puzzle_list = False
             continue
 
-        m = re.match(r"^\s*\(([a-z_]+),.*", line)
+        m = re.match(r"^\s*\(([a-z_][a-z_0-9]*),.*", line)
         assert m is not None
         if m is None:
             raise ValueError(f"invalid line in puzzle list (line {i + 1})")

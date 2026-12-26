@@ -42,7 +42,7 @@ impl ConvertMapIndex for IntVar {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 pub struct BoolLit {
     pub(super) var: BoolVar,
     pub(super) negated: bool,

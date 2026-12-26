@@ -28,7 +28,15 @@ pub fn solve_statue_park(
     solver.add_answer_key_bool(is_block);
     graph::active_vertices_connected_2d(&mut solver, !is_block);
 
-    polyomino_placement(&mut solver, is_block, &pieces_merged, &cnts, &cnts, false);
+    polyomino_placement(
+        &mut solver,
+        is_block,
+        &pieces_merged,
+        None,
+        &cnts,
+        &cnts,
+        false,
+    );
 
     for y in 0..h {
         for x in 0..w {

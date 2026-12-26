@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ffi::{c_void, CString};
 use std::ops::Drop;
 use std::os::raw::c_char;
@@ -7,6 +8,7 @@ use crate::propagators::order_encoding_linear;
 use crate::sat::{
     CustomPropagator, GraphDivisionMode, Lit, OrderEncodingLinearMode, SolverManipulator, Var,
 };
+use crate::SolverOutcome;
 
 #[repr(C)]
 struct Opaque {
@@ -20,6 +22,9 @@ extern "C-unwind" {
     fn Glucose_NewNamedVar(solver: *mut Opaque, name: *const c_char) -> i32;
     fn Glucose_AddClause(solver: *mut Opaque, lits: *const Lit, n_lits: i32) -> i32;
     fn Glucose_Solve(solver: *mut Opaque) -> i32;
+    fn Glucose_SolveWithAssumptions(solver: *mut Opaque, lits: *const Lit, n_lits: i32) -> i32;
+    fn Glucose_ConflictSize(solver: *mut Opaque) -> i32;
+    fn Glucose_ConflictItem(solver: *mut Opaque, i: i32) -> Lit;
     fn Glucose_NumVar(solver: *mut Opaque) -> i32;
     fn Glucose_GetModelValueVar(solver: *mut Opaque, var: i32) -> i32;
     fn Glucose_SetPolarity(solver: *mut Opaque, var: i32, polarity: i32);
@@ -396,6 +401,33 @@ impl Solver {
         res != 0
     }
 
+    /// Solves the SAT problem with the given assumptions.
+    pub fn solve_with_assumptions(&mut self, assumptions: &[Lit]) -> SolverOutcome<Model<'_>> {
+        let res = unsafe {
+            Glucose_SolveWithAssumptions(self.ptr, assumptions.as_ptr(), assumptions.len() as i32)
+        };
+        if res != 0 {
+            SolverOutcome::Sat(unsafe { self.model() })
+        } else {
+            let conflict_size = unsafe { Glucose_ConflictSize(self.ptr) };
+            // Glucose reports the negations of the conflicting assumptions.
+            let mut remaining: HashSet<_> = (0..conflict_size)
+                .map(|i| !unsafe { Glucose_ConflictItem(self.ptr, i) })
+                .collect();
+            let mut assumption_indices = Vec::with_capacity(remaining.len());
+            for (index, lit) in assumptions.iter().enumerate() {
+                if remaining.is_empty() {
+                    break;
+                }
+                if remaining.remove(lit) {
+                    assumption_indices.push(index);
+                }
+            }
+            assert!(remaining.is_empty(), "conflict contains a non-assumption");
+            SolverOutcome::Unsat { assumption_indices }
+        }
+    }
+
     pub(crate) unsafe fn model(&self) -> Model<'_> {
         Model { solver: self }
     }
@@ -552,18 +584,46 @@ extern "C-unwind" fn Glucose_CallCustomPropagatorCalcReason(
     );
     assert!(res.len() <= i32::MAX as usize);
     let num_var = unsafe { Glucose_NumVar(solver) };
-    let mut has_current_level = false;
-    for &lit in &res {
-        assert!(
-            lit.0 >= 0 && lit.var().0 < num_var,
-            "invalid reason literal"
-        );
-        assert_eq!(unsafe { Glucose_SolverValue(solver, lit) }, 0);
-        if unsafe { Glucose_DecisionLevel(solver) == Glucose_DecisionLevelOfLiteral(solver, lit) } {
-            has_current_level = true;
+
+    if p == LIT_UNDEF {
+        // A conflict has occurred.
+        // - Each of the literals in the reason must be valid and assigned to true.
+        // - The conflict must involve at least one literal from the current decision level.
+        let mut has_current_level = false;
+        for &lit in &res {
+            assert!(
+                lit.0 >= 0 && lit.var().0 < num_var,
+                "invalid reason literal"
+            );
+            assert_eq!(unsafe { Glucose_SolverValue(solver, lit) }, 0);
+            if unsafe {
+                Glucose_DecisionLevel(solver) == Glucose_DecisionLevelOfLiteral(solver, lit)
+            } {
+                has_current_level = true;
+            }
         }
+        assert!(res.is_empty() || has_current_level);
+    } else {
+        // p has been propagated.
+        // - Each of the literals in the reason must be valid and assigned to true.
+        // - Each of the literals in the reason should be from a decision level less than or equal to the decision level of p.
+        // - The reason must involve at least one literal from the decision level of p.
+        let mut has_current_level = false;
+        let p_level = unsafe { Glucose_DecisionLevelOfLiteral(solver, p) };
+        for &lit in &res {
+            assert!(
+                lit.0 >= 0 && lit.var().0 < num_var,
+                "invalid reason literal"
+            );
+            assert_eq!(unsafe { Glucose_SolverValue(solver, lit) }, 0);
+            let lit_level = unsafe { Glucose_DecisionLevelOfLiteral(solver, lit) };
+            assert!(lit_level <= p_level);
+            if lit_level == p_level {
+                has_current_level = true;
+            }
+        }
+        assert!(res.is_empty() || has_current_level);
     }
-    assert!(res.is_empty() || has_current_level);
 
     unsafe {
         Glucose_CustomPropagatorCopyReason(out_reason, res.len() as i32, res.as_ptr());
@@ -701,6 +761,126 @@ mod tests {
                     assert!(!model.assignment(y));
                 }
                 None => panic!(),
+            }
+        }
+    }
+
+    #[test]
+    fn test_solve_with_assumptions_sat() {
+        let mut solver = Solver::new();
+        let x = solver.new_var();
+        let y = solver.new_var();
+        assert!(solver.add_clause(&[x.as_lit(false), y.as_lit(false)]));
+
+        // Each call replaces the previous assumptions.
+        for (assumption, expected_x, expected_y) in [
+            (x.as_lit(true), false, true),
+            (y.as_lit(true), true, false),
+            (x.as_lit(true), false, true),
+        ] {
+            match solver.solve_with_assumptions(&[assumption]) {
+                SolverOutcome::Sat(model) => {
+                    assert_eq!(model.assignment(x), expected_x);
+                    assert_eq!(model.assignment(y), expected_y);
+                }
+                SolverOutcome::Unsat { assumption_indices } => {
+                    panic!("unexpected UNSAT: {assumption_indices:?}")
+                }
+            }
+        }
+
+        // Clauses added after a solve remain in effect with empty assumptions.
+        assert!(solver.add_clause(&[y.as_lit(true)]));
+        match solver.solve_with_assumptions(&[]) {
+            SolverOutcome::Sat(model) => {
+                assert!(model.assignment(x));
+                assert!(!model.assignment(y));
+            }
+            SolverOutcome::Unsat { assumption_indices } => {
+                panic!("unexpected UNSAT: {assumption_indices:?}")
+            }
+        }
+    }
+
+    #[test]
+    fn test_solve_with_assumptions_unsat_core() {
+        let mut solver = Solver::new();
+        let x = solver.new_var();
+        let y = solver.new_var();
+        let z = solver.new_var();
+        assert!(solver.add_clause(&[x.as_lit(true), y.as_lit(false)]));
+
+        let assumptions = [x.as_lit(false), y.as_lit(true), z.as_lit(false)];
+        let core = match solver.solve_with_assumptions(&assumptions) {
+            SolverOutcome::Sat(_) => panic!("expected UNSAT"),
+            SolverOutcome::Unsat { assumption_indices } => assumption_indices,
+        };
+        // Check the polarity and sufficiency, without requiring a minimal core
+        // or a particular ordering of its literals.
+        assert!(!core.is_empty());
+        let core: Vec<_> = core.iter().map(|&index| assumptions[index]).collect();
+        assert!(matches!(
+            solver.solve_with_assumptions(&core),
+            SolverOutcome::Unsat { .. }
+        ));
+
+        // An assumption conflict must not make the base problem UNSAT.
+        assert!(solver.solve().is_some());
+        match solver.solve_with_assumptions(&[x.as_lit(false), y.as_lit(false)]) {
+            SolverOutcome::Sat(model) => {
+                assert!(model.assignment(x));
+                assert!(model.assignment(y));
+            }
+            SolverOutcome::Unsat { assumption_indices } => {
+                panic!("unexpected UNSAT: {assumption_indices:?}")
+            }
+        }
+    }
+
+    #[test]
+    fn test_solve_with_assumptions_contradictory_literals() {
+        let mut solver = Solver::new();
+        let x = solver.new_var();
+        let positive = x.as_lit(false);
+        let negative = x.as_lit(true);
+
+        match solver.solve_with_assumptions(&[positive, positive, negative]) {
+            SolverOutcome::Sat(_) => panic!("expected UNSAT"),
+            SolverOutcome::Unsat { assumption_indices } => {
+                assert_eq!(assumption_indices.len(), 2);
+                assert!(assumption_indices.contains(&0) || assumption_indices.contains(&1));
+                assert!(assumption_indices.contains(&2));
+            }
+        }
+        assert!(matches!(
+            solver.solve_with_assumptions(&[positive, positive]),
+            SolverOutcome::Sat(_)
+        ));
+        assert!(matches!(
+            solver.solve_with_assumptions(&[]),
+            SolverOutcome::Sat(_)
+        ));
+    }
+
+    #[test]
+    fn test_solve_with_assumptions_unsat_without_assumptions() {
+        let mut solver = Solver::new();
+        let x = solver.new_var();
+        let y = solver.new_var();
+        let z = solver.new_var();
+        for negate_x in [false, true] {
+            for negate_y in [false, true] {
+                assert!(solver.add_clause(&[x.as_lit(negate_x), y.as_lit(negate_y)]));
+            }
+        }
+
+        // The base problem is UNSAT, so no assumptions are needed in the core.
+        for assumptions in [vec![z.as_lit(false)], vec![]] {
+            match solver.solve_with_assumptions(&assumptions) {
+                SolverOutcome::Sat(_) => panic!("expected UNSAT"),
+                SolverOutcome::Unsat { assumption_indices } => {
+                    assert!(assumption_indices.is_empty())
+                }
             }
         }
     }
