@@ -3,7 +3,7 @@ use cspuz_rs::graph;
 use cspuz_rs::serializer::{
     problem_to_url, url_to_problem, Choice, Combinator, Dict, Grid, HexInt, Optionalize, Spaces,
 };
-use cspuz_rs::solver::{Config, Solver};
+use cspuz_rs::solver::{any, Config, DecisionSolveOutcome, Solver};
 
 mod flow;
 mod propagator;
@@ -59,8 +59,6 @@ fn enumerate_with_encoding(
     };
 
     let is_line = graph::GridEdges::new(&mut solver, (h - 1, w - 1));
-    solver.add_answer_key_bool(&is_line.horizontal);
-    solver.add_answer_key_bool(&is_line.vertical);
 
     for y in 0..h {
         for x in 0..w {
@@ -82,19 +80,17 @@ fn enumerate_with_encoding(
         }
     }
 
-    // L-shape canonization
+    // L-shape canonization. Split the two consequences so that normalization
+    // does not introduce a selector that can remain unset once all edges are known.
     for y in 0..(h - 1) {
         for x in 0..(w - 1) {
             if clues[y + 1][x + 1].is_none() {
                 if y == h - 2 || x == w - 2 {
                     solver.add_expr(!(is_line.horizontal.at((y, x)) & is_line.vertical.at((y, x))));
                 } else {
-                    solver.add_expr(
-                        (is_line.horizontal.at((y, x)) & is_line.vertical.at((y, x))).imp(
-                            is_line.horizontal.at((y + 1, x + 1))
-                                & is_line.vertical.at((y + 1, x + 1)),
-                        ),
-                    );
+                    let turn = is_line.horizontal.at((y, x)) & is_line.vertical.at((y, x));
+                    solver.add_expr(turn.imp(is_line.horizontal.at((y + 1, x + 1))));
+                    solver.add_expr(turn.imp(is_line.vertical.at((y + 1, x + 1))));
                 }
             }
 
@@ -104,19 +100,19 @@ fn enumerate_with_encoding(
                         !(is_line.horizontal.at((y, x)) & is_line.vertical.at((y, x + 1))),
                     );
                 } else {
-                    solver.add_expr(
-                        (is_line.horizontal.at((y, x)) & is_line.vertical.at((y, x + 1))).imp(
-                            is_line.horizontal.at((y + 1, x - 1)) & is_line.vertical.at((y + 1, x)),
-                        ),
-                    );
+                    let turn = is_line.horizontal.at((y, x)) & is_line.vertical.at((y, x + 1));
+                    solver.add_expr(turn.imp(is_line.horizontal.at((y + 1, x - 1))));
+                    solver.add_expr(turn.imp(is_line.vertical.at((y + 1, x))));
                 }
             }
         }
     }
 
-    if encoding == Encoding::PathWithFlow {
-        flow::add_constraints(&mut solver, clues, &is_line);
-    }
+    let heights = if encoding == Encoding::PathWithFlow {
+        flow::add_constraints(&mut solver, clues, &is_line)
+    } else {
+        None
+    };
 
     let mut max_clue = 0;
     for y in 0..h {
@@ -132,6 +128,11 @@ fn enumerate_with_encoding(
         for x in 0..w {
             if let Some(n) = clues[y][x] {
                 solver.add_expr(cell_clue_id.at((y, x)).eq(n));
+            } else if heights.is_some() {
+                // Paths propagate their clue IDs. Unused cells need a fixed ID too.
+                solver.add_expr(
+                    is_line.vertex_neighbors((y, x)).any() | cell_clue_id.at((y, x)).eq(0),
+                );
             }
         }
     }
@@ -272,6 +273,35 @@ fn enumerate_with_encoding(
         }
     }
 
+    if let Some(heights) = heights {
+        let mut answers = vec![];
+        while answers.len() < num_max_answers {
+            let model = match solver.solve_with_decision_vars(&[], &heights) {
+                DecisionSolveOutcome::Sat(model) => model,
+                DecisionSolveOutcome::Unsat => break,
+                DecisionSolveOutcome::Incomplete => {
+                    panic!("flow heights did not determine the model")
+                }
+            };
+            answers.push(model.get(&is_line));
+            if answers.len() == num_max_answers {
+                break;
+            }
+            // Exclude the edge pattern, independently of the flow representation.
+            let different = any(is_line.as_sequence().into_iter().map(|edge| {
+                if model.get(&edge) {
+                    !edge
+                } else {
+                    edge.expr()
+                }
+            }));
+            solver.add_expr(different);
+        }
+        return answers;
+    }
+
+    solver.add_answer_key_bool(&is_line.horizontal);
+    solver.add_answer_key_bool(&is_line.vertical);
     solver
         .answer_iter()
         .take(num_max_answers)

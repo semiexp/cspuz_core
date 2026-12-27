@@ -121,6 +121,12 @@ fn test_numlin_flow_projection() {
         vec![Some(1), Some(2), Some(2), None],
         vec![None, None, None, None],
     ];
+    for limit in 0..=1 {
+        assert_eq!(
+            enumerate_with_encoding(&two, limit, Encoding::PathWithFlow).len(),
+            limit
+        );
+    }
     let crossed = vec![
         vec![Some(1), None, Some(2)],
         vec![None, None, None],
@@ -139,6 +145,15 @@ fn test_numlin_flow_projection() {
         assert_eq!(answers, solve(Encoding::Path));
         assert_eq!(enumerate_answers_numlin(&problem, 2).len(), count);
     }
+}
+
+#[test]
+fn test_numlin_flow_without_pairs() {
+    // No heights are created. The empty edge pattern is the only answer.
+    let problem = vec![vec![None; 4]; 4];
+    let answers = enumerate_with_encoding(&problem, 2, Encoding::PathWithFlow);
+    assert_eq!(answers.len(), 1);
+    assert!(answer_flat(&answers[0]).iter().all(|&line| !line));
 }
 
 #[test]
