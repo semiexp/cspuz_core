@@ -148,6 +148,30 @@ fn test_numlin_flow_projection() {
 }
 
 #[test]
+fn test_numlin_flow_with_custom_encoding_defaults() {
+    let mut problem = vec![vec![None; 4]; 4];
+    problem[0][0] = Some(1);
+    problem[0][1] = Some(1);
+    let expected = enumerate_with_encoding(&problem, 2, Encoding::Path);
+    let default = Config::default();
+    for config in [
+        Config {
+            domain_product_threshold: 8,
+            ..default
+        },
+        Config {
+            force_use_log_encoding: true,
+            ..default
+        },
+    ] {
+        Config::set_default(config);
+        let answers = enumerate_with_encoding(&problem, 2, Encoding::PathWithFlow);
+        Config::set_default(default);
+        assert_eq!(answers, expected);
+    }
+}
+
+#[test]
 fn test_numlin_flow_without_pairs() {
     // No heights are created. The empty edge pattern is the only answer.
     let problem = vec![vec![None; 4]; 4];

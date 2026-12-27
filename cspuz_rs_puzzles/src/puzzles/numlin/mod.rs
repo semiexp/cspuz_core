@@ -48,9 +48,13 @@ fn enumerate_with_encoding(
 ) -> Vec<graph::BoolGridEdgesModel> {
     let (h, w) = util::infer_shape(clues);
     let mut solver = if encoding == Encoding::PathWithFlow {
-        // Encode the flow difference inequalities as binary clauses.
+        // Log encoding and linear decomposition can leave auxiliary variables
+        // unassigned even after all flow heights are fixed.
         Solver::with_config(Config {
-            use_log_encoding: false, // Match Solver::new().
+            use_log_encoding: false,
+            force_use_log_encoding: false,
+            domain_product_threshold: usize::MAX,
+            // Encode the flow difference inequalities as binary clauses.
             native_linear_encoding_terms: 0,
             ..Config::default()
         })
