@@ -11,7 +11,7 @@ use crate::backend::glucose_rs;
 
 use crate::custom_constraints::PropagatorGenerator;
 use crate::propagators::graph_division::GraphDivisionOptions;
-use crate::SolverOutcome;
+use crate::{DecisionSolveOutcome, SolverOutcome};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Var(pub(crate) i32);
@@ -546,6 +546,19 @@ impl SAT {
             SAT::External(solver) => solver.solve_without_model(),
             #[cfg(feature = "backend-cadical")]
             SAT::CaDiCaL(solver) => solver.solve_without_model(),
+        }
+    }
+
+    pub(crate) fn solve_with_decision_vars(
+        &mut self,
+        decision: &[bool],
+    ) -> DecisionSolveOutcome<()> {
+        match self {
+            SAT::Glucose(solver) => solver.solve_with_decision_vars(decision),
+            #[cfg(feature = "experimental-backend-glucose-rs")]
+            SAT::GlucoseRs(solver) => solver.solve_with_decision_vars(decision),
+            #[cfg(any(feature = "backend-external", feature = "backend-cadical"))]
+            _ => panic!("solve_with_decision_vars requires Glucose or GlucoseRs"),
         }
     }
 

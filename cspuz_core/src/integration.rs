@@ -10,7 +10,7 @@ use super::norm_csp::NormCSP;
 use super::normalizer::{normalize, NormalizeMap};
 use super::sat::{SATModel, SAT};
 use crate::domain::Domain;
-use crate::SolverOutcome;
+use crate::{DecisionSolveOutcome, SolverOutcome};
 use std::cell::Cell;
 
 #[derive(Clone, Debug)]
@@ -232,30 +232,76 @@ impl<'a> IntegratedSolver<'a> {
     }
 
     pub fn solve(&mut self) -> Option<Model<'_>> {
+        match self.solve_internal(None) {
+            DecisionSolveOutcome::Sat(model) => Some(model),
+            DecisionSolveOutcome::Unsat => None,
+            DecisionSolveOutcome::Incomplete => unreachable!(),
+        }
+    }
+
+    /// Limits decisions to the SAT variables encoding `bool_vars` and `int_vars`
+    /// for this call only. Two empty slices allow propagation only.
+    ///
+    /// Returns [`DecisionSolveOutcome::Incomplete`] if any SAT variable, including
+    /// an auxiliary variable, remains unassigned when the search stops.
+    ///
+    /// # Panics
+    /// Only the Glucose and GlucoseRs backends support restricted decisions.
+    pub fn solve_with_decision_vars(
+        &mut self,
+        bool_vars: &[BoolVar],
+        int_vars: &[IntVar],
+    ) -> DecisionSolveOutcome<Model<'_>> {
+        self.solve_internal(Some((bool_vars, int_vars)))
+    }
+
+    fn decision_mask(&self, bool_vars: &[BoolVar], int_vars: &[IntVar]) -> Vec<bool> {
+        let mut decision = vec![false; self.sat.num_var()];
+        for &var in bool_vars {
+            if let ConvertedBoolVar::Lit(lit) = self.normalize_map.get_bool_var_raw(var) {
+                if let Some(lit) = self.encode_map.get_bool_lit(lit) {
+                    decision[lit.var().0 as usize] = true;
+                }
+            }
+        }
+        for &var in int_vars {
+            if let Some(var) = self.normalize_map.get_int_var(var) {
+                for lit in self.encode_map.get_int_lits(var) {
+                    decision[lit.var().0 as usize] = true;
+                }
+            }
+        }
+        decision
+    }
+
+    fn solve_internal(
+        &mut self,
+        decision_vars: Option<(&[BoolVar], &[IntVar])>,
+    ) -> DecisionSolveOutcome<Model<'_>> {
         if !self.encode() {
-            return None;
+            return DecisionSolveOutcome::Unsat;
         }
         let start = std::time::Instant::now();
-        let solver_result = if self.sat.solve_without_model() {
-            Some(unsafe { self.sat.model() })
+        let solver_result = if let Some((bool_vars, int_vars)) = decision_vars {
+            let decision = self.decision_mask(bool_vars, int_vars);
+            self.sat.solve_with_decision_vars(&decision)
+        } else if self.sat.solve_without_model() {
+            DecisionSolveOutcome::Sat(())
         } else {
-            None
+            DecisionSolveOutcome::Unsat
         };
         let dt = start.elapsed().as_secs_f64();
         self.record_perf_stats(|perf_stats| perf_stats.add_time_sat_solver(dt));
         let solver_stats = self.sat.stats();
         self.record_perf_stats(|perf_stats| perf_stats.update_solver_stats(&solver_stats));
 
-        match solver_result {
-            Some(model) => Some(Model {
-                csp: &self.csp,
-                normalize_map: &self.normalize_map,
-                norm_csp: &self.norm,
-                encode_map: &self.encode_map,
-                model,
-            }),
-            None => None,
-        }
+        solver_result.map(|()| Model {
+            csp: &self.csp,
+            normalize_map: &self.normalize_map,
+            norm_csp: &self.norm,
+            encode_map: &self.encode_map,
+            model: unsafe { self.sat.model() },
+        })
     }
 
     /// Enumerate all the valid assignments of the CSP problem.

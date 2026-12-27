@@ -32,3 +32,25 @@ pub enum SolverOutcome<M> {
         assumption_indices: Vec<usize>,
     },
 }
+
+/// The result of solving with a restricted set of decision variables.
+pub enum DecisionSolveOutcome<M> {
+    /// All SAT variables have been assigned.
+    Sat(M),
+    /// The solver proved the problem unsatisfiable.
+    Unsat,
+    /// No more decisions are allowed, but some SAT variables remain unassigned.
+    /// The problem may be satisfiable or unsatisfiable.
+    Incomplete,
+}
+
+impl<M> DecisionSolveOutcome<M> {
+    /// Converts a complete model while preserving the other outcomes.
+    pub fn map<N>(self, f: impl FnOnce(M) -> N) -> DecisionSolveOutcome<N> {
+        match self {
+            Self::Sat(model) => DecisionSolveOutcome::Sat(f(model)),
+            Self::Unsat => DecisionSolveOutcome::Unsat,
+            Self::Incomplete => DecisionSolveOutcome::Incomplete,
+        }
+    }
+}

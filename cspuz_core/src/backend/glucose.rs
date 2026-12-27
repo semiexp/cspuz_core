@@ -8,7 +8,7 @@ use crate::propagators::order_encoding_linear;
 use crate::sat::{
     CustomPropagator, GraphDivisionMode, Lit, OrderEncodingLinearMode, SolverManipulator, Var,
 };
-use crate::SolverOutcome;
+use crate::{DecisionSolveOutcome, SolverOutcome};
 
 #[repr(C)]
 struct Opaque {
@@ -22,6 +22,7 @@ extern "C-unwind" {
     fn Glucose_NewNamedVar(solver: *mut Opaque, name: *const c_char) -> i32;
     fn Glucose_AddClause(solver: *mut Opaque, lits: *const Lit, n_lits: i32) -> i32;
     fn Glucose_Solve(solver: *mut Opaque) -> i32;
+    fn Glucose_SolveWithDecisionVars(solver: *mut Opaque, decision: *const bool) -> i32;
     fn Glucose_SolveWithAssumptions(solver: *mut Opaque, lits: *const Lit, n_lits: i32) -> i32;
     fn Glucose_ConflictSize(solver: *mut Opaque) -> i32;
     fn Glucose_ConflictItem(solver: *mut Opaque, i: i32) -> Lit;
@@ -399,6 +400,19 @@ impl Solver {
     pub fn solve_without_model(&mut self) -> bool {
         let res = unsafe { Glucose_Solve(self.ptr) };
         res != 0
+    }
+
+    pub(crate) fn solve_with_decision_vars(
+        &mut self,
+        decision: &[bool],
+    ) -> DecisionSolveOutcome<()> {
+        assert_eq!(decision.len(), self.num_var() as usize);
+        match unsafe { Glucose_SolveWithDecisionVars(self.ptr, decision.as_ptr()) } {
+            1 => DecisionSolveOutcome::Sat(()),
+            0 => DecisionSolveOutcome::Unsat,
+            -1 => DecisionSolveOutcome::Incomplete,
+            _ => unreachable!(),
+        }
     }
 
     /// Solves the SAT problem with the given assumptions.

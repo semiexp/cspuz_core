@@ -31,6 +31,8 @@ int32_t Glucose_NewVar(Glucose::Solver* solver);
 int32_t Glucose_NewNamedVar(Glucose::Solver* solver, const char* name);
 int32_t Glucose_AddClause(Glucose::Solver* solver, int32_t* lits, int32_t n_lits);
 int32_t Glucose_Solve(Glucose::Solver* solver);
+// One flag per SAT variable. Returns 1 for SAT, 0 for UNSAT, -1 for an incomplete assignment.
+int32_t Glucose_SolveWithDecisionVars(Glucose::Solver* solver, const bool* decision);
 int32_t Glucose_SolveWithAssumptions(Glucose::Solver* solver, int32_t* lits, int32_t n_lits);
 int32_t Glucose_ConflictSize(Glucose::Solver* solver);
 int32_t Glucose_ConflictItem(Glucose::Solver* solver, int32_t index);

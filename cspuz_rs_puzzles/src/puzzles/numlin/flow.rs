@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use cspuz_rs::graph::BoolGridEdges;
-use cspuz_rs::solver::{BoolVarArray1D, Solver, FALSE};
+use cspuz_rs::solver::{BoolVarArray1D, IntVar, Solver, FALSE};
 
 type Point = (usize, usize);
 
@@ -15,7 +15,7 @@ pub(super) fn add_constraints(
     solver: &mut Solver,
     clues: &[Vec<Option<i32>>],
     lines: &BoolGridEdges,
-) {
+) -> Option<Vec<IntVar>> {
     let (h, w) = crate::util::infer_shape(clues);
     let mut ends = BTreeMap::<i32, Vec<Point>>::new();
     for y in 0..h {
@@ -27,7 +27,7 @@ pub(super) fn add_constraints(
     }
     // Never choose a pairing on behalf of the path constraint.
     if ends.is_empty() || ends.values().any(|p| p.len() != 2) {
-        return;
+        return None;
     }
 
     // Reorienting paths changes H only by multiples of two. Share its
@@ -39,7 +39,7 @@ pub(super) fn add_constraints(
         supply[y1][x1] = 1;
         supply[y2][x2] = -1;
     }
-    add_projection(solver, lines, &supply, &parity, true);
+    let mut heights = add_projection(solver, lines, &supply, &parity, true);
     let mut changed = false;
     for p in ends.values() {
         let [(y1, x1), (y2, x2)] = [p[0], p[1]];
@@ -50,8 +50,9 @@ pub(super) fn add_constraints(
         }
     }
     if changed {
-        add_projection(solver, lines, &supply, &parity, false);
+        heights.extend(add_projection(solver, lines, &supply, &parity, false));
     }
+    Some(heights)
 }
 
 // Each arc (i -> j, d) means H[j] >= H[i] + d. Propagate bounds before
@@ -86,7 +87,7 @@ fn add_projection(
     supply: &[Vec<i64>],
     parity: &BoolVarArray1D,
     encode_edge_parity: bool,
-) {
+) -> Vec<IntVar> {
     let (h, w) = crate::util::infer_shape(supply);
     let stride = w + 1;
     let n = (h + 1) * stride;
@@ -143,7 +144,7 @@ fn add_projection(
     }
     if !tighten_bounds(&arcs, &mut low, &mut high) {
         solver.add_expr(FALSE);
-        return;
+        return vec![];
     }
 
     let to_i32 = |v: i64| i32::try_from(v).expect("flow value outside IntVar range");
@@ -167,4 +168,5 @@ fn add_projection(
         }
         solver.add_expr(line | heights[j].eq(&heights[i] + to_i32(offset)));
     }
+    heights
 }

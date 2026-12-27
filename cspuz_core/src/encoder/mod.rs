@@ -66,6 +66,8 @@ use log::LogEncoding;
 #[cfg(not(feature = "csp-extra-constraints"))]
 struct LogEncoding;
 
+/// Each integer variable currently uses exactly one encoding. The separate
+/// fields allow for multiple encodings of the same variable in the future.
 struct Encoding {
     order_encoding: Option<order::OrderEncoding>,
     direct_encoding: Option<direct::DirectEncoding>,
@@ -134,21 +136,21 @@ impl Encoding {
         }
     }
 
-    #[allow(unused)]
-    fn repr_literals(&self) -> Vec<Lit> {
-        let mut ret = vec![];
-        if let Some(order_encoding) = &self.order_encoding {
-            ret.extend_from_slice(&order_encoding.lits);
+    /// Returns the SAT literals representing this variable. Panics unless exactly
+    /// one encoding is present. If we support multiple encodings, revisit this
+    /// slice so decision masks and model enumeration can include all of them.
+    fn repr_literals(&self) -> &[Lit] {
+        match (
+            &self.order_encoding,
+            &self.direct_encoding,
+            &self.log_encoding,
+        ) {
+            (Some(enc), None, None) => &enc.lits,
+            (None, Some(enc), None) => &enc.lits,
+            #[cfg(feature = "csp-extra-constraints")]
+            (None, None, Some(enc)) => &enc.lits,
+            _ => panic!("expected exactly one encoding"),
         }
-        if let Some(direct_encoding) = &self.direct_encoding {
-            ret.extend_from_slice(&direct_encoding.lits);
-        }
-
-        #[cfg(feature = "csp-extra-constraints")]
-        if let Some(log_encoding) = &self.log_encoding {
-            ret.extend_from_slice(&log_encoding.lits);
-        }
-        ret
     }
 }
 
@@ -294,6 +296,12 @@ impl EncodeMap {
 
     pub fn get_bool_lit(&self, lit: BoolLit) -> Option<Lit> {
         self.bool_map[lit.var].map(|l| if lit.negated { !l } else { l })
+    }
+
+    pub(crate) fn get_int_lits(&self, var: IntVar) -> &[Lit] {
+        self.int_map[var]
+            .as_ref()
+            .map_or(&[], Encoding::repr_literals)
     }
 
     pub(crate) fn get_int_value_checked(
@@ -1125,6 +1133,34 @@ mod tests {
         sat::Var, sat::SAT,
     };
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "expected exactly one encoding")]
+    fn test_repr_literals_without_encoding() {
+        let encoding = Encoding {
+            order_encoding: None,
+            direct_encoding: None,
+            log_encoding: None,
+        };
+        encoding.repr_literals();
+    }
+
+    #[test]
+    #[should_panic(expected = "expected exactly one encoding")]
+    fn test_repr_literals_with_multiple_encodings() {
+        let encoding = Encoding {
+            order_encoding: Some(order::OrderEncoding {
+                domain: vec![CheckedInt::new(0)],
+                lits: vec![],
+            }),
+            direct_encoding: Some(direct::DirectEncoding {
+                domain: vec![CheckedInt::new(0)],
+                lits: vec![Lit::new(Var(0), false)],
+            }),
+            log_encoding: None,
+        };
+        encoding.repr_literals();
+    }
 
     #[test]
     fn test_clause_set() {

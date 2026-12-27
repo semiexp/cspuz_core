@@ -18,7 +18,7 @@ pub use cspuz_core::integration::{
     reset_thread_local_perf_stats, thread_local_perf_stats, PerfStats,
 };
 pub use cspuz_core::propagators::graph_division::GraphDivisionOptions;
-pub use cspuz_core::SolverOutcome;
+pub use cspuz_core::{DecisionSolveOutcome, SolverOutcome};
 
 use ndarray::NdArray;
 
@@ -428,6 +428,44 @@ impl<'a> Solver<'a> {
         self.solver.solve().map(|model| Model { model })
     }
 
+    /// Limits decisions to the specified boolean and integer variables for this call.
+    /// Two empty slices allow propagation only. If any SAT variable (including an
+    /// auxiliary variable) remains unassigned, the result is
+    /// [`DecisionSolveOutcome::Incomplete`] and satisfiability is unknown.
+    ///
+    /// # Panics
+    /// Only the Glucose and GlucoseRs backends support restricted decisions.
+    ///
+    /// # Example
+    /// ```
+    /// use cspuz_rs::solver::{DecisionSolveOutcome, Solver};
+    /// let mut solver = Solver::new();
+    /// let x = solver.bool_var();
+    /// let y = solver.bool_var();
+    /// solver.add_expr(&x ^ &y);
+    /// assert!(matches!(solver.solve_with_decision_vars(&[], &[]), DecisionSolveOutcome::Incomplete));
+    /// match solver.solve_with_decision_vars(std::slice::from_ref(&x), &[]) {
+    ///     DecisionSolveOutcome::Sat(model) => assert_ne!(model.get(&x), model.get(&y)),
+    ///     _ => panic!("deciding x should determine y"),
+    /// }
+    /// ```
+    pub fn solve_with_decision_vars(
+        &mut self,
+        bool_vars: &[BoolVar],
+        int_vars: &[IntVar],
+    ) -> DecisionSolveOutcome<Model<'_>> {
+        #[cfg(any(test, feature = "test-support"))]
+        if FORCE_SOLVER_FAIL.with(|cell| cell.get()) {
+            return DecisionSolveOutcome::Unsat;
+        }
+
+        let bool_vars = bool_vars.iter().map(|var| var.data.0).collect::<Vec<_>>();
+        let int_vars = int_vars.iter().map(|var| var.data.0).collect::<Vec<_>>();
+        self.solver
+            .solve_with_decision_vars(&bool_vars, &int_vars)
+            .map(|model| Model { model })
+    }
+
     /// Solves with each boolean variable set to the given value for this call only.
     /// On UNSAT, `assumption_indices` contains zero-based indices into `assumptions`
     /// whose entries together suffice for the contradiction. The core may be empty.
@@ -782,6 +820,33 @@ mod tests {
 
         solver.add_answer_key_bool(b0d);
         solver.add_answer_key_bool([b0d]);
+    }
+
+    #[test]
+    fn test_solve_with_decision_vars() {
+        let mut solver = Solver::new();
+        let x = solver.bool_var();
+        let y = solver.bool_var();
+        let i = solver.int_var(0, 3);
+        let j = solver.int_var(0, 3);
+        solver.add_expr(&x ^ &y);
+        solver.add_expr(i.eq(&j));
+
+        assert!(matches!(
+            solver.solve_with_decision_vars(&[x.clone()], &[]),
+            DecisionSolveOutcome::Incomplete
+        ));
+        assert!(matches!(
+            solver.solve_with_decision_vars(&[], &[i.clone()]),
+            DecisionSolveOutcome::Incomplete
+        ));
+        match solver.solve_with_decision_vars(&[x.clone()], &[i.clone()]) {
+            DecisionSolveOutcome::Sat(model) => {
+                assert_ne!(model.get(&x), model.get(&y));
+                assert_eq!(model.get(&i), model.get(&j));
+            }
+            _ => panic!("expected a complete model"),
+        }
     }
 
     #[test]
