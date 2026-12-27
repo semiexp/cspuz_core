@@ -59,6 +59,21 @@ int32_t Glucose_Solve(Glucose::Solver* solver) {
     return solver->solve();
 }
 
+int32_t Glucose_SolveWithDecisionVars(Glucose::Solver* solver, const bool* decision) {
+    const int n = solver->nVars();
+    for (int i = 0; i < n; ++i) {
+        if (!decision[i]) solver->setDecisionVar(i, false);
+    }
+    const bool sat = solver->solve();
+    bool complete = true;
+    for (int i = 0; i < n; ++i) {
+        if (!decision[i]) solver->setDecisionVar(i, true);
+        if (sat && solver->modelValue(i) == l_Undef) complete = false;
+    }
+    if (!sat) return 0;
+    return complete ? 1 : -1;
+}
+
 int32_t Glucose_SolveWithAssumptions(Glucose::Solver* solver, int32_t* lits, int32_t n_lits) {
     Glucose::vec<Glucose::Lit> lits_vec;
     for (int i = 0; i < n_lits; ++i) {

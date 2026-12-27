@@ -12,6 +12,7 @@ use crate::propagators::order_encoding_linear;
 use crate::sat::{
     CustomPropagator, GraphDivisionMode, Lit, OrderEncodingLinearMode, SolverManipulator, Var,
 };
+use crate::DecisionSolveOutcome;
 
 const NUM_VAR_MAX: i32 = 0x3fffffff;
 
@@ -300,6 +301,31 @@ impl Solver {
 
     pub fn solve_without_model(&mut self) -> bool {
         matches!(self.solver.solve(), RawLBool::True)
+    }
+
+    pub(crate) fn solve_with_decision_vars(
+        &mut self,
+        decision: &[bool],
+    ) -> DecisionSolveOutcome<()> {
+        assert_eq!(decision.len(), self.num_var() as usize);
+        let excluded = decision
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &enabled)| (!enabled).then_some(i as u32));
+        for var in excluded.clone() {
+            self.solver.set_decision_var(var, false);
+        }
+        let sat = self.solve_without_model();
+        for var in excluded {
+            self.solver.set_decision_var(var, true);
+        }
+        if !sat {
+            DecisionSolveOutcome::Unsat
+        } else if self.solver.model.contains(&RawLBool::Undef) {
+            DecisionSolveOutcome::Incomplete
+        } else {
+            DecisionSolveOutcome::Sat(())
+        }
     }
 
     pub(crate) unsafe fn model(&self) -> Model<'_> {

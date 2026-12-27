@@ -1326,6 +1326,124 @@ fn test_integration_binary_var2() {
 }
 
 #[test]
+fn test_solve_with_decision_vars_is_scoped() {
+    for backend in [
+        Backend::Glucose,
+        #[cfg(feature = "experimental-backend-glucose-rs")]
+        Backend::GlucoseRs,
+    ] {
+        let mut solver = IntegratedSolver::with_config(Config {
+            backend,
+            ..Config::default()
+        });
+        let x = solver.new_bool_var();
+        let y = solver.new_bool_var();
+        solver.add_expr(x.expr() ^ y.expr());
+
+        assert!(matches!(
+            solver.solve_with_decision_vars(&[], &[]),
+            DecisionSolveOutcome::Incomplete
+        ));
+        match solver.solve_with_decision_vars(&[x], &[]) {
+            DecisionSolveOutcome::Sat(model) => assert_ne!(model.get_bool(x), model.get_bool(y)),
+            _ => panic!("deciding x should determine y"),
+        }
+        assert!(matches!(
+            solver.solve_with_decision_vars(&[], &[]),
+            DecisionSolveOutcome::Incomplete
+        ));
+        let model = solver.solve().unwrap();
+        assert_ne!(model.get_bool(x), model.get_bool(y));
+
+        solver.add_expr(x.expr().iff(y.expr()));
+        assert!(matches!(
+            solver.solve_with_decision_vars(&[], &[]),
+            DecisionSolveOutcome::Incomplete
+        ));
+        assert!(matches!(
+            solver.solve_with_decision_vars(&[y], &[]),
+            DecisionSolveOutcome::Unsat
+        ));
+    }
+}
+
+#[test]
+fn test_solve_with_decision_vars_unassigned_auxiliary() {
+    let mut solver = IntegratedSolver::with_config(Config {
+        use_constant_folding: false,
+        ..Config::default()
+    });
+    let [a, b, c, d] = std::array::from_fn(|_| solver.new_bool_var());
+    // Both branches hold, so propagation leaves the auxiliary selector undetermined.
+    solver.add_expr((a.expr() & b.expr()) | (c.expr() & d.expr()));
+    for var in [a, b, c, d] {
+        solver.add_expr(var.expr());
+    }
+    assert!(matches!(
+        solver.solve_with_decision_vars(&[a, b, c, d], &[]),
+        DecisionSolveOutcome::Incomplete
+    ));
+    assert!(solver.solve().is_some());
+}
+
+#[test]
+fn test_solve_with_decision_vars_int_encodings() {
+    for (use_direct_encoding, force_use_log_encoding) in [
+        (true, false),
+        (false, false),
+        #[cfg(feature = "csp-extra-constraints")]
+        (false, true),
+    ] {
+        let mut solver = IntegratedSolver::with_config(Config {
+            use_direct_encoding,
+            force_use_log_encoding,
+            ..Config::default()
+        });
+        let x = solver.new_int_var(Domain::range(0, 7));
+        let b = solver.new_bool_var();
+        solver.add_expr(b.expr().iff(x.expr().eq(IntExpr::Const(3))));
+        assert!(matches!(
+            solver.solve_with_decision_vars(&[], &[]),
+            DecisionSolveOutcome::Incomplete
+        ));
+        match solver.solve_with_decision_vars(&[], &[x]) {
+            DecisionSolveOutcome::Sat(model) => {
+                assert_eq!(model.get_bool(b), model.get_int(x) == 3)
+            }
+            _ => panic!("deciding x should determine b"),
+        }
+    }
+}
+
+#[test]
+fn test_solve_with_decision_vars_fixed_unused_and_merged() {
+    let mut solver = IntegratedSolver::with_config(Config {
+        merge_equivalent_variables: true,
+        ..Config::default()
+    });
+    let fixed = solver.new_bool_var();
+    let unused = solver.new_int_var(Domain::range(2, 5));
+    solver.add_expr(fixed.expr());
+    assert!(matches!(
+        solver.solve_with_decision_vars(&[], &[]),
+        DecisionSolveOutcome::Sat(_)
+    ));
+
+    let x = solver.new_bool_var();
+    let y = solver.new_bool_var();
+    solver.add_expr(x.expr() ^ y.expr());
+    solver.add_prenormalize_var(x);
+    match solver.solve_with_decision_vars(&[fixed, y, y], &[unused]) {
+        DecisionSolveOutcome::Sat(model) => {
+            assert!(model.get_bool(fixed));
+            assert_ne!(model.get_bool(x), model.get_bool(y));
+            assert!((2..=5).contains(&model.get_int(unused)));
+        }
+        _ => panic!("deciding the alias should determine x"),
+    }
+}
+
+#[test]
 fn test_integration_solve_with_assumptions_simple() {
     let config = Config::default();
     if config.backend != Backend::Glucose {

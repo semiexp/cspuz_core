@@ -134,21 +134,19 @@ impl Encoding {
         }
     }
 
-    #[allow(unused)]
-    fn repr_literals(&self) -> Vec<Lit> {
-        let mut ret = vec![];
+    fn repr_literals(&self) -> &[Lit] {
         if let Some(order_encoding) = &self.order_encoding {
-            ret.extend_from_slice(&order_encoding.lits);
+            return &order_encoding.lits;
         }
         if let Some(direct_encoding) = &self.direct_encoding {
-            ret.extend_from_slice(&direct_encoding.lits);
+            return &direct_encoding.lits;
         }
 
         #[cfg(feature = "csp-extra-constraints")]
         if let Some(log_encoding) = &self.log_encoding {
-            ret.extend_from_slice(&log_encoding.lits);
+            return &log_encoding.lits;
         }
-        ret
+        unreachable!()
     }
 }
 
@@ -294,6 +292,12 @@ impl EncodeMap {
 
     pub fn get_bool_lit(&self, lit: BoolLit) -> Option<Lit> {
         self.bool_map[lit.var].map(|l| if lit.negated { !l } else { l })
+    }
+
+    pub(crate) fn get_int_lits(&self, var: IntVar) -> &[Lit] {
+        self.int_map[var]
+            .as_ref()
+            .map_or(&[], Encoding::repr_literals)
     }
 
     pub(crate) fn get_int_value_checked(
