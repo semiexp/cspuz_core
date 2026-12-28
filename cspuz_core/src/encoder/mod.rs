@@ -1676,4 +1676,31 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn test_direct_eq_ne_after_decomposition() {
+        for op in [CmpOp::Eq, CmpOp::Ne] {
+            let mut tester = EncoderTester::new();
+            let config = Config {
+                domain_product_threshold: 10,
+                ..Config::default()
+            };
+            tester.config = config;
+
+            let a = tester.add_int_var(Domain::range(0, 3), true);
+            let b = tester.add_int_var(Domain::range(0, 3), true);
+            let c = tester.add_int_var(Domain::range(0, 3), true);
+            let d = tester.add_int_var(Domain::range(0, 3), true);
+
+            let linear_lit = LinearLit::new(linear_sum(&[(a, 1), (b, 1), (c, 1), (d, 1)], -2), op);
+            let constraint = Constraint {
+                bool_lit: vec![],
+                linear_lit: vec![linear_lit],
+            };
+
+            encode_constraint(&mut tester.env(), constraint.clone());
+            tester.add_constraint(constraint);
+            tester.run_check();
+        }
+    }
 }
