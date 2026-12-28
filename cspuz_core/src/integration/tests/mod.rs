@@ -1556,4 +1556,59 @@ fn test_integration_solve_with_assumptions_unconverted_vars() {
     ));
 }
 
+#[test]
+fn test_integration_incremental_decomposition_of_direct_eq_ne() {
+    for is_ne in [false, true] {
+        let mut solver = IntegratedSolver::new();
+
+        let a = solver.new_int_var(Domain::range(0, 9));
+        let b = solver.new_int_var(Domain::range(0, 9));
+        let c = solver.new_int_var(Domain::range(0, 9));
+        let d = solver.new_int_var(Domain::range(0, 9));
+
+        solver.add_expr(a.expr().eq(b.expr()));
+        solver.add_expr(c.expr().eq(d.expr()));
+
+        assert!(solver.solve().is_some());
+
+        let expr = a.expr() + b.expr() + c.expr() + d.expr();
+        if is_ne {
+            solver.add_expr(expr.ne(IntExpr::Const(2)));
+        } else {
+            solver.add_expr(expr.eq(IntExpr::Const(2)));
+        }
+
+        let mut n_pat_expected = 0;
+        for va in 0..=9 {
+            for vc in 0..=9 {
+                let sum = va + va + vc + vc;
+                if is_ne {
+                    if sum != 2 {
+                        n_pat_expected += 1;
+                    }
+                } else {
+                    if sum == 2 {
+                        n_pat_expected += 1;
+                    }
+                }
+            }
+        }
+
+        let mut n_pat_actual = 0;
+        for ans in solver.answer_iter(&[], &[a, b, c, d]) {
+            let sum = ans.get_int(a).unwrap()
+                + ans.get_int(b).unwrap()
+                + ans.get_int(c).unwrap()
+                + ans.get_int(d).unwrap();
+            n_pat_actual += 1;
+            if is_ne {
+                assert_ne!(sum, 2);
+            } else {
+                assert_eq!(sum, 2);
+            }
+        }
+        assert_eq!(n_pat_actual, n_pat_expected);
+    }
+}
+
 mod fuzz;

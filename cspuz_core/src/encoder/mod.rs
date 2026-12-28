@@ -772,10 +772,12 @@ fn encode_constraint(env: &mut EncoderEnv, constr: Constraint) {
                     simplified_linears.extend(decompose_linear_lit(
                         env,
                         &LinearLit::new(linear_lit.sum.clone() * (-1) + (-1), CmpOp::Ge),
+                        false,
                     ));
                     simplified_linears.extend(decompose_linear_lit(
                         env,
                         &LinearLit::new(linear_lit.sum.clone() + (-1), CmpOp::Ge),
+                        false,
                     ));
                 } else {
                     let simplified_sums = match linear_lit.op {
@@ -791,7 +793,8 @@ fn encode_constraint(env: &mut EncoderEnv, constr: Constraint) {
                     let mut decomposed = vec![];
                     let mut is_unsat = false;
                     for sum in simplified_sums {
-                        let lits = decompose_linear_lit(env, &LinearLit::new(sum, CmpOp::Ge));
+                        let lits =
+                            decompose_linear_lit(env, &LinearLit::new(sum, CmpOp::Ge), false);
 
                         if let Some(lits) = lits {
                             decomposed.extend(lits);
@@ -810,7 +813,7 @@ fn encode_constraint(env: &mut EncoderEnv, constr: Constraint) {
             }
             EncoderKind::DirectEqNe => {
                 assert!(linear_lit.op == CmpOp::Eq || linear_lit.op == CmpOp::Ne);
-                simplified_linears.extend(decompose_linear_lit(env, &linear_lit));
+                simplified_linears.extend(decompose_linear_lit(env, &linear_lit, true));
             }
             EncoderKind::Log => {
                 #[cfg(feature = "csp-extra-constraints")]
@@ -849,6 +852,7 @@ fn encode_constraint(env: &mut EncoderEnv, constr: Constraint) {
         for linear_lit in linear_lits {
             match suggest_encoder(env, &linear_lit) {
                 EncoderKind::MixedGe => {
+                    assert_eq!(linear_lit.op, CmpOp::Ge);
                     if can_use_order_encoding_native
                         && order::is_ge_order_encoding_native_applicable(env, &linear_lit.sum)
                     {
@@ -1009,7 +1013,11 @@ enum LinearInfo<'a> {
 /// but any encoded clauses are not directly added to `env`.
 /// It is ensured that just calling this function does not affect the satisfiability of the current SAT instance,
 /// unless the returned literals are encoded and added to the SAT.
-fn decompose_linear_lit(env: &mut EncoderEnv, lit: &LinearLit) -> Option<Vec<LinearLit>> {
+fn decompose_linear_lit(
+    env: &mut EncoderEnv,
+    lit: &LinearLit,
+    use_direct_encoding_for_aux_vars: bool,
+) -> Option<Vec<LinearLit>> {
     assert!(lit.op == CmpOp::Ge || lit.op == CmpOp::Eq || lit.op == CmpOp::Ne);
     let op_for_aux_lits = if lit.op == CmpOp::Ge {
         CmpOp::Ge
@@ -1063,23 +1071,23 @@ fn decompose_linear_lit(env: &mut EncoderEnv, lit: &LinearLit) -> Option<Vec<Lin
                 return None;
             }
 
+            let dom_size = aux_dom.num_candidates();
             let aux_var = env
                 .norm_vars
                 .new_int_var(IntVarRepresentation::Domain(aux_dom));
-            env.map
-                .convert_int_var_order_encoding(env.norm_vars, env.sat, aux_var);
+            if use_direct_encoding_for_aux_vars {
+                env.map
+                    .convert_int_var_direct_encoding(env.norm_vars, env.sat, aux_var);
+            } else {
+                env.map
+                    .convert_int_var_order_encoding(env.norm_vars, env.sat, aux_var);
+            }
 
             // aux_sum >= aux_var
             aux_sum.add_coef(aux_var, CheckedInt::new(-1));
             ret.push(LinearLit::new(aux_sum, op_for_aux_lits));
 
             pending.clear();
-            let dom_size = env.map.int_map[aux_var]
-                .as_ref()
-                .unwrap()
-                .as_order_encoding()
-                .domain
-                .len();
             heap.push(Reverse((dom_size, aux_var, CheckedInt::new(1))));
             dom_product = 1;
             continue;
@@ -1605,7 +1613,7 @@ mod tests {
                 }
 
                 let lit = LinearLit::new(linear_sum(&terms, c), op);
-                let decomposed = decompose_linear_lit(&mut tester.env(), &lit);
+                let decomposed = decompose_linear_lit(&mut tester.env(), &lit, false);
 
                 let lit_vars = lit.sum.iter().map(|(v, _)| *v).collect::<Vec<_>>();
                 let lit_domains = lit_vars
@@ -1674,6 +1682,33 @@ mod tests {
                     assert_eq!(is_sat, is_sat_decomposed_any);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn test_direct_eq_ne_after_decomposition() {
+        for op in [CmpOp::Eq, CmpOp::Ne] {
+            let mut tester = EncoderTester::new();
+            let config = Config {
+                domain_product_threshold: 10,
+                ..Config::default()
+            };
+            tester.config = config;
+
+            let a = tester.add_int_var(Domain::range(0, 3), true);
+            let b = tester.add_int_var(Domain::range(0, 3), true);
+            let c = tester.add_int_var(Domain::range(0, 3), true);
+            let d = tester.add_int_var(Domain::range(0, 3), true);
+
+            let linear_lit = LinearLit::new(linear_sum(&[(a, 1), (b, 1), (c, 1), (d, 1)], -2), op);
+            let constraint = Constraint {
+                bool_lit: vec![],
+                linear_lit: vec![linear_lit],
+            };
+
+            encode_constraint(&mut tester.env(), constraint.clone());
+            tester.add_constraint(constraint);
+            tester.run_check();
         }
     }
 }
