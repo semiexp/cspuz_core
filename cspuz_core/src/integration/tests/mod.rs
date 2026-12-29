@@ -1611,4 +1611,24 @@ fn test_integration_incremental_decomposition_of_direct_eq_ne() {
     }
 }
 
+#[test]
+fn test_integration_native_order_with_one_residual_clause() {
+    let mut solver = IntegratedSolver::with_config(Config {
+        domain_product_threshold: 16,
+        ..Config::default()
+    });
+
+    let a = solver.new_int_var(Domain::range(0, 1));
+    let b = solver.new_int_var(Domain::range(0, 1));
+    let c = solver.new_int_var(Domain::range(0, 1));
+    let d = solver.new_int_var(Domain::range(0, 1));
+    let e = solver.new_int_var(Domain::range(0, 1));
+
+    let sum = a.expr() + b.expr() + c.expr() + d.expr() + e.expr();
+    solver.add_expr(sum.ge(IntExpr::Const(1)));
+
+    assert!(solver.encode());
+    assert_eq!(solver.answer_iter(&[], &[a, b, c, d, e]).count(), 31);
+}
+
 mod fuzz;
