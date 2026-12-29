@@ -844,8 +844,11 @@ fn encode_constraint(env: &mut EncoderEnv, constr: Constraint) {
     // ClauseSet: list of clauses whose conjunction (&&) is equivalent to a linear literal
     // Vec<ClauseSet>: the above for each linear literal
     let mut encoded_lits: Vec<ClauseSet> = vec![];
+
+    // Native order encoding can be used if the constraint is a conjunction (&&) of linear literals.
+    // It can still be used even if encoding other literals in the same conjunction
+    // results in a clause being added to `bool_lits`.
     let can_use_order_encoding_native = simplified_linears.len() == 1 && bool_lits.is_empty();
-    let mut native_order_encoding_used = false;
 
     for linear_lits in simplified_linears {
         let mut encoded_conjunction: ClauseSet = ClauseSet::new();
@@ -858,7 +861,6 @@ fn encode_constraint(env: &mut EncoderEnv, constr: Constraint) {
                     {
                         // Native constraints will be directly added to SAT.
                         // This is safe because the constraint is a conjunction of linear literals
-                        native_order_encoding_used = true;
                         order::encode_linear_ge_order_encoding_native(env, &linear_lit.sum);
                     } else {
                         let encoded = mixed::encode_linear_ge_mixed(env, &linear_lit.sum);
@@ -908,10 +910,6 @@ fn encode_constraint(env: &mut EncoderEnv, constr: Constraint) {
             continue;
         }
         encoded_lits.push(encoded_conjunction);
-    }
-
-    if native_order_encoding_used {
-        assert!(bool_lits.is_empty());
     }
 
     if encoded_lits.is_empty() {
