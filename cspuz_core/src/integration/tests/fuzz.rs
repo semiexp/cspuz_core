@@ -91,6 +91,7 @@ struct FuzzTrialConfig {
     long_mode: bool,
     graph_division_mode: FuzzerGraphDivisionMode,
     check_mode: FuzzerCheckMode,
+    domain_product_threshold: Option<usize>,
 }
 
 struct ProblemSize {
@@ -142,6 +143,9 @@ impl FuzzTrialConfig {
             },
             ..Config::default()
         };
+        if let Some(threshold) = self.domain_product_threshold {
+            config.domain_product_threshold = threshold;
+        }
         if matches!(self.check_mode, FuzzerCheckMode::Assumptions) {
             config.backend = Backend::Glucose;
             config.use_constant_folding = rng.bool();
@@ -806,6 +810,7 @@ fn run_assumptions_fuzz_trials(num_trials: usize, long_mode: bool) {
                 long_mode,
                 graph_division_mode,
                 check_mode: FuzzerCheckMode::Assumptions,
+                domain_product_threshold: None,
             },
         );
     }
@@ -821,6 +826,33 @@ fn test_integration_fuzz_quick_without_log_encoding() {
             long_mode: false,
             graph_division_mode: FuzzerGraphDivisionMode::None,
             check_mode: FuzzerCheckMode::AllAssignments,
+            domain_product_threshold: None,
+        },
+    );
+}
+
+#[test]
+fn test_integration_fuzz_quick_decomposition() {
+    run_decomposition_fuzz_trials(100);
+}
+
+#[test]
+#[ignore] // This test can take a long time to run
+fn test_integration_fuzz_long_decomposition() {
+    run_decomposition_fuzz_trials(10000);
+}
+
+fn run_decomposition_fuzz_trials(num_trials: usize) {
+    run_fuzz_trials_parallel(
+        0x9f6abcde12345678,
+        num_trials,
+        FuzzTrialConfig {
+            mode: FuzzerLogEncodingMode::Never,
+            // Favor linear literals with at least four terms, as required for decomposition.
+            long_mode: true,
+            graph_division_mode: FuzzerGraphDivisionMode::None,
+            check_mode: FuzzerCheckMode::AllAssignments,
+            domain_product_threshold: Some(1),
         },
     );
 }
@@ -835,6 +867,7 @@ fn test_integration_fuzz_quick_with_log_encoding() {
             long_mode: false,
             graph_division_mode: FuzzerGraphDivisionMode::None,
             check_mode: FuzzerCheckMode::AllAssignments,
+            domain_product_threshold: None,
         },
     );
 }
@@ -849,6 +882,7 @@ fn test_integration_fuzz_quick_with_log_encoding_encode_only() {
             long_mode: false,
             graph_division_mode: FuzzerGraphDivisionMode::None,
             check_mode: FuzzerCheckMode::EncodeOnly,
+            domain_product_threshold: None,
         },
     );
 }
@@ -863,6 +897,7 @@ fn test_integration_fuzz_quick_graph_division_cpp() {
             long_mode: false,
             graph_division_mode: FuzzerGraphDivisionMode::CppImpl,
             check_mode: FuzzerCheckMode::AllAssignments,
+            domain_product_threshold: None,
         },
     );
 }
@@ -877,6 +912,7 @@ fn test_integration_fuzz_quick_graph_division_rust() {
             long_mode: false,
             graph_division_mode: FuzzerGraphDivisionMode::RustImpl,
             check_mode: FuzzerCheckMode::AllAssignments,
+            domain_product_threshold: None,
         },
     );
 }
@@ -890,6 +926,7 @@ fn test_integration_fuzz_quick_graph_division_rust_bad_seed() {
             long_mode: false,
             graph_division_mode: FuzzerGraphDivisionMode::RustImpl,
             check_mode: FuzzerCheckMode::AllAssignments,
+            domain_product_threshold: None,
         },
     );
 }
@@ -913,6 +950,7 @@ fn test_integration_fuzz_long() {
                 long_mode: true,
                 graph_division_mode: FuzzerGraphDivisionMode::None,
                 check_mode: FuzzerCheckMode::AllAssignments,
+                domain_product_threshold: None,
             },
         );
     }
@@ -933,6 +971,7 @@ fn test_integration_fuzz_long_graph_division() {
                 long_mode: false,
                 graph_division_mode: mode,
                 check_mode: FuzzerCheckMode::AllAssignments,
+                domain_product_threshold: None,
             },
         );
     }
