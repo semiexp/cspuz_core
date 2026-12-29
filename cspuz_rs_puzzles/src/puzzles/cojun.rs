@@ -118,28 +118,16 @@ mod tests {
     use crate::util::tests::{serializer_test, to_bool_2d, to_option_2d};
 
     fn problem_for_tests() -> Problem {
+        // Original puzzle by SmilingWayne.
         (
             graph::InnerGridEdges {
-                horizontal: to_bool_2d([
-                    [1, 1, 0, 0, 0],
-                    [0, 1, 1, 1, 0],
-                    [1, 0, 0, 0, 1],
-                    [1, 1, 0, 0, 0],
-                ]),
-                vertical: to_bool_2d([
-                    [0, 1, 1, 0],
-                    [1, 0, 1, 0],
-                    [1, 1, 1, 1],
-                    [0, 1, 1, 0],
-                    [0, 1, 1, 0],
-                ]),
+                horizontal: to_bool_2d([[0, 1, 0], [0, 1, 0]]),
+                vertical: to_bool_2d([[0, 1], [1, 1], [0, 1]]),
             },
             vec![
-                vec![None, None, None, None, None],
-                vec![None, None, None, None, None],
-                vec![None, None, None, None, Some(3)],
-                vec![None, None, None, Some(4), None],
-                vec![None, None, None, None, None],
+                vec![None, None, None],
+                vec![Some(4), None, None],
+                vec![None, None, None],
             ],
             None,
         )
@@ -150,16 +138,10 @@ mod tests {
         let (borders, clues, is_hole) = problem_for_tests();
         assert_eq!(
             solve_cojun(&borders, &clues, &is_hole),
-            Some(to_option_2d([
-                [1, 2, 3, 2, 5],
-                [2, 1, 2, 1, 4],
-                [1, 2, 3, 5, 3],
-                [3, 1, 2, 4, 2],
-                [1, 2, 1, 3, 1],
-            ]))
+            Some(to_option_2d([[5, 2, 3], [4, 1, 2], [1, 3, 1]]))
         );
         let mut impossible = clues;
-        impossible[2][4] = Some(9);
+        impossible[1][0] = Some(6);
         assert_eq!(solve_cojun(&borders, &impossible, &is_hole), None);
     }
 
@@ -179,7 +161,7 @@ mod tests {
     #[test]
     fn test_cojun_serializer() {
         let problem = problem_for_tests();
-        let url = "https://puzz.link/p?cojun/5/5/dbr6oehot3i4l";
+        let url = "https://puzz.link/p?cojun/3/3/eg90i4k";
         serializer_test(problem, url, serialize_problem, deserialize_problem);
     }
 }
