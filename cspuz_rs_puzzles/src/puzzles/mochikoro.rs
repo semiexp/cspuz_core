@@ -90,11 +90,14 @@ mod tests {
     use super::*;
 
     fn problem_for_tests() -> Problem {
+        // puzsq example problem by ゆずっこ (CC0) https://puzsq.logicpuzzle.app/puzzle/102322
         vec![
-            vec![None, None, None, None],
-            vec![Some(1), None, Some(4), None],
-            vec![None, None, None, None],
-            vec![None, Some(2), None, None],
+            vec![Some(2), None, Some(1), None, None, Some(1)],
+            vec![None, None, None, None, None, None],
+            vec![None, None, None, None, None, None],
+            vec![None, None, None, None, None, None],
+            vec![None, None, None, None, None, None],
+            vec![Some(2), None, None, Some(2), None, Some(1)],
         ]
     }
 
@@ -102,10 +105,12 @@ mod tests {
     fn test_mochikoro_problem() {
         let ans = solve_mochikoro(&problem_for_tests()).unwrap();
         let expected = util::tests::to_option_bool_2d([
-            [1, 0, 1, 1],
-            [0, 1, 0, 0],
-            [1, 1, 0, 0],
-            [0, 0, 1, 1],
+            [0, 1, 0, 1, 1, 0],
+            [0, 1, 1, 0, 0, 1],
+            [1, 0, 0, 1, 1, 0],
+            [1, 0, 0, 1, 0, 1],
+            [0, 1, 1, 1, 0, 1],
+            [0, 1, 0, 0, 1, 0],
         ]);
         assert_eq!(ans, expected);
     }
@@ -128,7 +133,7 @@ mod tests {
 
     #[test]
     fn test_mochikoro_serializer() {
-        let url = "https://puzz.link/p?mochikoro/4/4/j1g4l2h";
+        let url = "https://puzz.link/p?mochikoro/6/6/2g1h1zj2h2g1";
         util::tests::serializer_test(
             problem_for_tests(),
             url,
