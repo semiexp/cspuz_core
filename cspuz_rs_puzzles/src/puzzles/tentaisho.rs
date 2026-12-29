@@ -156,24 +156,27 @@ mod tests {
 
     #[test]
     fn test_tentaisho_problem() {
+        // puzsq example problem by ゆずっこ (CC0) https://puzsq.logicpuzzle.app/puzzle/102308
         let (dots, holes) =
-            deserialize_problem("https://puzz.link/p?tentaisho/5/5/ieoc9ejeoemf").unwrap();
+            deserialize_problem("https://puzz.link/p?tentaisho/6/6/kem6egerelaeqa468ei").unwrap();
         let ans = solve_tentaisho(&dots, holes.as_deref()).unwrap();
         assert_eq!(
             ans,
             graph::BoolInnerGridEdgesIrrefutableFacts {
                 horizontal: util::tests::to_option_bool_2d([
-                    [0, 1, 1, 0, 0],
-                    [0, 1, 0, 0, 1],
-                    [0, 0, 0, 1, 1],
-                    [1, 1, 1, 1, 1],
+                    [1, 0, 1, 1, 0, 0],
+                    [0, 0, 1, 0, 1, 1],
+                    [1, 1, 1, 0, 1, 1],
+                    [1, 1, 1, 1, 0, 1],
+                    [1, 0, 1, 0, 0, 1],
                 ]),
                 vertical: util::tests::to_option_bool_2d([
-                    [1, 0, 1, 0],
-                    [1, 1, 0, 0],
-                    [1, 0, 0, 1],
-                    [1, 0, 1, 0],
-                    [0, 0, 0, 0],
+                    [0, 1, 0, 1, 0],
+                    [1, 1, 0, 1, 0],
+                    [1, 0, 1, 1, 0],
+                    [0, 1, 0, 0, 0],
+                    [0, 1, 1, 1, 1],
+                    [1, 0, 1, 1, 0],
                 ]),
             }
         );
