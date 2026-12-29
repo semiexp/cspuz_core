@@ -110,14 +110,28 @@ mod tests {
 
     #[test]
     fn test_midloop() {
-        let url = "https://puzz.link/p?midloop/3/3/ifqf";
+        // puzsq example problem by _AtomicNeoN_ (CC0) https://puzsq.logicpuzzle.app/puzzle/101246
+        let url = "https://puzz.link/p?midloop/6/6/ifhfk7fv1fzpfndf";
         let problem = deserialize_problem(url).unwrap();
         let ans = solve_midloop(problem.0, &problem.1).unwrap();
         assert_eq!(
             ans,
             graph::BoolGridEdgesIrrefutableFacts {
-                horizontal: util::tests::to_option_bool_2d([[0, 1], [1, 0], [1, 1]]),
-                vertical: util::tests::to_option_bool_2d([[0, 1, 1], [1, 0, 1]]),
+                horizontal: util::tests::to_option_bool_2d([
+                    [0, 1, 0, 0, 0],
+                    [1, 0, 0, 1, 1],
+                    [0, 1, 0, 0, 0],
+                    [0, 1, 0, 0, 1],
+                    [1, 0, 1, 0, 1],
+                    [0, 1, 1, 1, 1],
+                ]),
+                vertical: util::tests::to_option_bool_2d([
+                    [0, 1, 1, 0, 0, 0],
+                    [1, 0, 1, 1, 0, 1],
+                    [1, 1, 0, 1, 0, 1],
+                    [1, 0, 1, 1, 1, 0],
+                    [0, 1, 0, 0, 0, 1],
+                ]),
             }
         );
         assert_eq!(
