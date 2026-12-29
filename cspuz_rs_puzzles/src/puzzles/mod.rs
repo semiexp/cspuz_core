@@ -97,6 +97,7 @@ pub mod masyu;
 pub mod milktea;
 pub mod minesweeper;
 pub mod mintonette;
+pub mod mochikoro;
 pub mod moonsun;
 pub mod morningwalk;
 pub mod move_common;
