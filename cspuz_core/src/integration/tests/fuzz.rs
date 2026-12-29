@@ -7,6 +7,7 @@ use crate::sat::{Backend, GraphDivisionMode};
 use std::collections::VecDeque;
 use std::env;
 use std::ops::Range;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -92,15 +93,46 @@ struct FuzzTrialConfig {
     check_mode: FuzzerCheckMode,
 }
 
+struct ProblemSize {
+    num_bool_vars: usize,
+    num_int_vars: usize,
+    num_exprs: usize,
+    max_complexity: usize,
+}
+
 impl FuzzTrialConfig {
-    fn run_single_trial(
-        self,
-        rng: &mut Rng,
-        num_bool_vars: usize,
-        num_int_vars: usize,
-        num_exprs: usize,
-        max_complexity: usize,
-    ) {
+    fn generate_problem_size(&self, rng: &mut Rng) -> ProblemSize {
+        let (num_bool_vars, num_int_vars, num_exprs, max_complexity) =
+            match (self.mode, self.graph_division_mode, self.long_mode) {
+                (_, FuzzerGraphDivisionMode::CppImpl, _)
+                | (_, FuzzerGraphDivisionMode::RustImpl, _) => {
+                    (10, rng.usize(1..3), rng.usize(2..5), 5)
+                }
+                (FuzzerLogEncodingMode::Force, _, false) => {
+                    (rng.usize(3..6), rng.usize(1..4), rng.usize(2..8), 7)
+                }
+                (FuzzerLogEncodingMode::Force, _, true) => {
+                    (rng.usize(3..6), rng.usize(1..4), rng.usize(2..12), 7)
+                }
+                (_, _, false) => (rng.usize(3..6), rng.usize(1..4), rng.usize(2..11), 7),
+                (_, _, true) => (rng.usize(3..7), rng.usize(1..5), rng.usize(2..12), 10),
+            };
+
+        // Draw again for sparse or unconstrained problems, preserving the original seed sequence.
+        let num_exprs = if matches!(self.check_mode, FuzzerCheckMode::Assumptions) {
+            rng.below(6)
+        } else {
+            num_exprs
+        };
+        ProblemSize {
+            num_bool_vars,
+            num_int_vars,
+            num_exprs,
+            max_complexity,
+        }
+    }
+
+    fn generate_solver_config(&self, rng: &mut Rng) -> Config {
         let mut config = Config {
             use_log_encoding: !matches!(self.mode, FuzzerLogEncodingMode::Never),
             force_use_log_encoding: matches!(self.mode, FuzzerLogEncodingMode::Force),
@@ -115,104 +147,138 @@ impl FuzzTrialConfig {
             config.use_constant_folding = rng.bool();
             config.merge_equivalent_variables = rng.bool();
         }
-        let mut tester = IntegrationTester::with_config(config);
+        config
+    }
+}
 
-        let mut bool_vars = vec![];
-        for _ in 0..num_bool_vars {
-            bool_vars.push(tester.new_bool_var());
-        }
+fn run_single_fuzz_trial(seed: u64, config: FuzzTrialConfig) {
+    let result = catch_unwind(|| {
+        let mut rng = Rng::new(seed);
+        let size = config.generate_problem_size(&mut rng);
+        let solver_config = config.generate_solver_config(&mut rng);
+        let mut tester = IntegrationTester::with_config(solver_config);
 
-        let mut int_vars = vec![];
-        let mut int_var_descs = vec![];
-        let domain_range = match self.graph_division_mode {
-            FuzzerGraphDivisionMode::None => -3..4,
-            FuzzerGraphDivisionMode::CppImpl | FuzzerGraphDivisionMode::RustImpl => 0..5,
-        };
-        for _ in 0..num_int_vars {
-            if rng.bool() {
-                let a = rng.i32(domain_range.clone());
-                let b = rng.i32(domain_range.clone());
-                int_vars.push(tester.new_int_var(Domain::range(a.min(b), a.max(b))));
-                int_var_descs.push(format!("{}..{}", a.min(b), a.max(b)));
-            } else {
-                let mut domain = vec![];
-                for n in domain_range.clone() {
-                    if rng.bool() {
-                        domain.push(n);
-                    }
-                }
-                if domain.is_empty() {
-                    domain.push(rng.i32(domain_range.clone()));
-                }
-                int_var_descs.push(format!("{:?}", domain));
-                int_vars.push(tester.new_int_var_from_list(domain));
-            }
-        }
-
+        let graph_division = !matches!(config.graph_division_mode, FuzzerGraphDivisionMode::None);
+        let bool_vars: Vec<_> = (0..size.num_bool_vars)
+            .map(|_| tester.new_bool_var())
+            .collect();
+        let domain_range = if graph_division { 0..5 } else { -3..4 };
+        let (int_vars, int_var_descs) =
+            generate_int_vars(&mut tester, &mut rng, size.num_int_vars, domain_range);
         let mut generator = ProblemGenerator {
-            rng,
+            rng: &mut rng,
             bool_vars: &bool_vars,
             int_vars: &int_vars,
-            max_complexity,
+            max_complexity: size.max_complexity,
         };
-        let mut stmt_descs = vec![];
-        if matches!(
-            self.graph_division_mode,
-            FuzzerGraphDivisionMode::CppImpl | FuzzerGraphDivisionMode::RustImpl
-        ) {
-            // Keep this draw even though it always returns 1, to preserve existing seeds.
-            let n_division_stmts = generator.rng.usize(1..2);
-            for _ in 0..n_division_stmts {
-                let simple_only = false;
-                let stmt = generator.random_graph_division_stmt(simple_only);
-                let mut buf = vec![];
-                let _ = stmt.pretty_print(&mut buf);
-                stmt_descs.push(String::from_utf8(buf).unwrap_or_default());
-                tester.add_constraint(stmt);
-            }
-        }
+        let mut stmt_descs =
+            add_initial_constraints(&mut tester, &mut generator, size.num_exprs, graph_division);
 
-        for _ in 0..num_exprs {
-            let stmt = generator.random_stmt();
-            let mut buf = vec![];
-            let _ = stmt.pretty_print(&mut buf);
-            stmt_descs.push(String::from_utf8(buf).unwrap_or_default());
-            tester.add_constraint(stmt);
-        }
-
-        let result =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match self.check_mode {
-                FuzzerCheckMode::EncodeOnly => {
-                    let _ = tester.solver.encode();
-                    true
-                }
-                FuzzerCheckMode::AllAssignments => tester.check_internal(true),
-                FuzzerCheckMode::Assumptions => {
-                    check_with_assumptions(&mut tester, &mut generator, &mut stmt_descs)
-                }
-            }));
-        if !matches!(result, Ok(true)) {
-            eprintln!("Fuzzer failed!");
-            eprintln!("Constant folding: {}", config.use_constant_folding);
-            eprintln!(
-                "Merge equivalent variables: {}",
-                config.merge_equivalent_variables
-            );
-            eprintln!("Num bool vars: {}", num_bool_vars);
-            eprintln!("Int vars:");
-            for desc in &int_var_descs {
-                eprintln!("- {}", desc);
+        let check_result = catch_unwind(AssertUnwindSafe(|| match config.check_mode {
+            FuzzerCheckMode::EncodeOnly => {
+                let _ = tester.solver.encode();
+                true
             }
-            eprintln!("Statements:");
-            for desc in &stmt_descs {
-                eprintln!("- {}", desc);
+            FuzzerCheckMode::AllAssignments => tester.check_internal(true),
+            FuzzerCheckMode::Assumptions => {
+                check_with_assumptions(&mut tester, &mut generator, &mut stmt_descs)
             }
-            match result {
-                Err(payload) => std::panic::resume_unwind(payload),
+        }));
+        if !matches!(check_result, Ok(true)) {
+            print_failed_problem(&solver_config, &size, &int_var_descs, &stmt_descs);
+            match check_result {
+                Err(payload) => resume_unwind(payload),
                 _ => panic!(),
             }
         }
+    });
+    if let Err(payload) = result {
+        eprintln!("Fuzzer seed: {seed}, config: {config:?}");
+        resume_unwind(payload);
     }
+}
+
+fn print_failed_problem(
+    solver_config: &Config,
+    size: &ProblemSize,
+    int_var_descs: &[String],
+    stmt_descs: &[String],
+) {
+    eprintln!("Fuzzer failed!");
+    eprintln!("Constant folding: {}", solver_config.use_constant_folding);
+    eprintln!(
+        "Merge equivalent variables: {}",
+        solver_config.merge_equivalent_variables
+    );
+    eprintln!("Num bool vars: {}", size.num_bool_vars);
+    eprintln!("Int vars:");
+    for desc in int_var_descs {
+        eprintln!("- {}", desc);
+    }
+    eprintln!("Statements:");
+    for desc in stmt_descs {
+        eprintln!("- {}", desc);
+    }
+}
+
+fn generate_int_vars(
+    tester: &mut IntegrationTester<'_>,
+    rng: &mut Rng,
+    num_int_vars: usize,
+    domain_range: Range<i32>,
+) -> (Vec<IntVar>, Vec<String>) {
+    let mut int_vars = vec![];
+    let mut int_var_descs = vec![];
+    for _ in 0..num_int_vars {
+        if rng.bool() {
+            let a = rng.i32(domain_range.clone());
+            let b = rng.i32(domain_range.clone());
+            int_vars.push(tester.new_int_var(Domain::range(a.min(b), a.max(b))));
+            int_var_descs.push(format!("{}..{}", a.min(b), a.max(b)));
+        } else {
+            let mut domain = vec![];
+            for n in domain_range.clone() {
+                if rng.bool() {
+                    domain.push(n);
+                }
+            }
+            if domain.is_empty() {
+                domain.push(rng.i32(domain_range.clone()));
+            }
+            int_var_descs.push(format!("{:?}", domain));
+            int_vars.push(tester.new_int_var_from_list(domain));
+        }
+    }
+
+    (int_vars, int_var_descs)
+}
+
+fn add_initial_constraints(
+    tester: &mut IntegrationTester<'_>,
+    generator: &mut ProblemGenerator<'_>,
+    num_exprs: usize,
+    graph_division: bool,
+) -> Vec<String> {
+    let mut stmt_descs = vec![];
+    let mut add = |stmt: Stmt| {
+        let mut buf = vec![];
+        let _ = stmt.pretty_print(&mut buf);
+        stmt_descs.push(String::from_utf8(buf).unwrap_or_default());
+        tester.add_constraint(stmt);
+    };
+    if graph_division {
+        // Keep this draw even though it always returns 1, to preserve existing seeds.
+        let n_division_stmts = generator.rng.usize(1..2);
+        for _ in 0..n_division_stmts {
+            let simple_only = false;
+            add(generator.random_graph_division_stmt(simple_only));
+        }
+    }
+
+    for _ in 0..num_exprs {
+        add(generator.random_stmt());
+    }
+    stmt_descs
 }
 
 fn check_with_assumptions(
@@ -665,45 +731,6 @@ fn fuzz_parallelism() -> usize {
 fn generate_seeds(base_seed: u64, num_trials: usize) -> Vec<u64> {
     let mut seed_gen = Rng::new(base_seed);
     (0..num_trials).map(|_| seed_gen.next_u64()).collect()
-}
-
-fn run_single_fuzz_trial(seed: u64, config: FuzzTrialConfig) {
-    let mut rng = Rng::new(seed);
-    let (num_bool_vars, num_int_vars, num_exprs, max_complexity) =
-        match (config.mode, config.graph_division_mode, config.long_mode) {
-            (_, FuzzerGraphDivisionMode::CppImpl, _)
-            | (_, FuzzerGraphDivisionMode::RustImpl, _) => {
-                (10, rng.usize(1..3), rng.usize(2..5), 5)
-            }
-            (FuzzerLogEncodingMode::Force, _, false) => {
-                (rng.usize(3..6), rng.usize(1..4), rng.usize(2..8), 7)
-            }
-            (FuzzerLogEncodingMode::Force, _, true) => {
-                (rng.usize(3..6), rng.usize(1..4), rng.usize(2..12), 7)
-            }
-            (_, _, false) => (rng.usize(3..6), rng.usize(1..4), rng.usize(2..11), 7),
-            (_, _, true) => (rng.usize(3..7), rng.usize(1..5), rng.usize(2..12), 10),
-        };
-
-    // Include unconstrained/sparsely constrained problems in assumptions fuzzing.
-    let num_exprs = if matches!(config.check_mode, FuzzerCheckMode::Assumptions) {
-        rng.below(6)
-    } else {
-        num_exprs
-    };
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        config.run_single_trial(
-            &mut rng,
-            num_bool_vars,
-            num_int_vars,
-            num_exprs,
-            max_complexity,
-        )
-    }));
-    if let Err(payload) = result {
-        eprintln!("Fuzzer seed: {seed}, config: {config:?}");
-        std::panic::resume_unwind(payload);
-    }
 }
 
 fn run_fuzz_trials_parallel(base_seed: u64, num_trials: usize, config: FuzzTrialConfig) {
