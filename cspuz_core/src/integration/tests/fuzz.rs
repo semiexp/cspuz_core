@@ -1,5 +1,6 @@
 use super::IntegrationTester;
 use crate::arithmetic::CmpOp;
+use crate::csp::test_utils::{csp_all_assignments, is_stmt_satisfied};
 use crate::csp::Stmt;
 use crate::integration::*;
 use crate::sat::{Backend, GraphDivisionMode};
@@ -219,98 +220,139 @@ fn check_with_assumptions(
     generator: &mut ProblemGenerator<'_>,
     stmt_descs: &mut Vec<String>,
 ) -> bool {
-    let bool_vars = generator.bool_vars;
-    let int_vars = generator.int_vars;
     // Compute the oracle before encoding consumes/optimizes the CSP.
-    let mut expected = crate::csp::test_utils::csp_all_assignments(&tester.solver.csp);
-    for round in 0..2 {
-        if round != 0 {
-            let stmt = generator.random_stmt();
-            expected.retain(|a| crate::csp::test_utils::is_stmt_satisfied(a, &stmt));
-            let mut buf = vec![];
-            stmt.pretty_print(&mut buf).unwrap();
-            stmt_descs.push(format!("[incremental] {}", String::from_utf8(buf).unwrap()));
-            tester.add_constraint(stmt);
+    let mut checker = AssumptionChecker {
+        bool_vars: generator.bool_vars,
+        int_vars: generator.int_vars,
+        expected: csp_all_assignments(&tester.solver.csp),
+    };
+    if !checker.check_round(&mut tester.solver, generator.rng, 0) {
+        return false;
+    }
+
+    let stmt = generator.random_stmt();
+    checker.expected.retain(|a| is_stmt_satisfied(a, &stmt));
+    let mut buf = vec![];
+    stmt.pretty_print(&mut buf).unwrap();
+    stmt_descs.push(format!("[incremental] {}", String::from_utf8(buf).unwrap()));
+    tester.add_constraint(stmt);
+
+    checker.check_round(&mut tester.solver, generator.rng, 1)
+}
+
+type Assumption = (BoolVar, bool);
+
+struct AssumptionChecker<'a> {
+    bool_vars: &'a [BoolVar],
+    int_vars: &'a [IntVar],
+    expected: Vec<Assignment>,
+}
+
+impl AssumptionChecker<'_> {
+    fn check_round(&self, solver: &mut IntegratedSolver<'_>, rng: &mut Rng, round: usize) -> bool {
+        for assumptions in self.generate_queries(rng) {
+            if !self.check_query(solver, &assumptions) {
+                eprintln!("Round: {round}, assumptions: {assumptions:?}");
+                return false;
+            }
         }
 
+        let expected_sat = !self.expected.is_empty();
+        if solver.solve().is_some() != expected_sat {
+            eprintln!("Unconditional solve disagrees with the oracle after round {round}");
+            return false;
+        }
+        true
+    }
+
+    fn generate_queries(&self, rng: &mut Rng) -> Vec<Vec<Assumption>> {
         let mut queries = vec![];
         // Start with a nonempty query, including on a fresh solver. Exercise
         // both polarities, duplicate literals, and contradictory assumptions.
-        for &var in bool_vars {
-            let value = generator.rng.bool();
+        for &var in self.bool_vars {
+            let value = rng.bool();
             queries.push(vec![(var, value)]);
             queries.push(vec![(var, !value)]);
             queries.push(vec![(var, value), (var, value)]);
             queries.push(vec![(var, value), (var, !value)]);
             queries.push(vec![]);
         }
+
         for _ in 0..8 {
-            let len = generator.rng.below(2 * bool_vars.len() + 1);
+            let len = rng.below(2 * self.bool_vars.len() + 1);
             let assumptions = (0..len)
-                .map(|_| (*generator.rng.choose(bool_vars), generator.rng.bool()))
+                .map(|_| (*rng.choose(self.bool_vars), rng.bool()))
                 .collect();
             queries.push(assumptions);
         }
-        if !expected.is_empty() {
+
+        if !self.expected.is_empty() {
             // Guarantee a satisfiable query whenever the base CSP is SAT.
-            let assignment = generator.rng.choose(&expected);
+            let assignment = rng.choose(&self.expected);
             queries.push(
-                bool_vars
+                self.bool_vars
                     .iter()
                     .map(|&v| (v, assignment.get_bool(v).unwrap()))
                     .collect(),
             );
         }
+
         // Previous assumptions, including UNSAT ones, must not persist.
         queries.push(vec![]);
+        queries
+    }
 
-        for assumptions in queries {
-            let satisfies = |a: &Assignment, assumptions: &[(BoolVar, bool)]| {
-                assumptions.iter().all(|&(v, b)| a.get_bool(v) == Some(b))
-            };
-            let expected_sat = expected.iter().any(|a| satisfies(a, &assumptions));
-            let passed = match tester.solver.solve_with_assumptions(&assumptions) {
-                SolverOutcome::Sat(model) => {
-                    let mut actual = Assignment::new();
-                    for &var in bool_vars {
-                        actual.set_bool(var, model.get_bool(var));
-                    }
-                    for &var in int_vars {
-                        actual.set_int(var, model.get_int(var));
-                    }
-                    let passed = satisfies(&actual, &assumptions) && expected.contains(&actual);
-                    if !passed {
-                        eprintln!("Unexpected SAT model: {actual:?}");
-                    }
-                    passed
-                }
-                SolverOutcome::Unsat { assumption_indices } => {
-                    // A core need not be minimal or have any particular order.
-                    let core: Option<Vec<_>> = assumption_indices
-                        .iter()
-                        .map(|&i| assumptions.get(i).copied())
-                        .collect();
-                    let passed = !expected_sat
-                        && core.is_some_and(|core| !expected.iter().any(|a| satisfies(a, &core)));
-                    if !passed {
-                        eprintln!(
-                                "Invalid UNSAT result: indices={assumption_indices:?}, expected_sat={expected_sat}"
-                            );
-                    }
-                    passed
-                }
-            };
-            if !passed {
-                eprintln!("Round: {round}, assumptions: {assumptions:?}");
-                return false;
+    fn check_query(&self, solver: &mut IntegratedSolver<'_>, assumptions: &[Assumption]) -> bool {
+        match solver.solve_with_assumptions(assumptions) {
+            SolverOutcome::Sat(model) => self.check_sat_model(&model, assumptions),
+            SolverOutcome::Unsat { assumption_indices } => {
+                self.check_unsat_core(assumptions, &assumption_indices)
             }
         }
-        if tester.solver.solve().is_some() != !expected.is_empty() {
-            eprintln!("Unconditional solve disagrees with the oracle after round {round}");
-            return false;
-        }
     }
-    true
+
+    fn check_sat_model(&self, model: &Model<'_>, assumptions: &[Assumption]) -> bool {
+        let mut actual = Assignment::new();
+        for &var in self.bool_vars {
+            actual.set_bool(var, model.get_bool(var));
+        }
+        for &var in self.int_vars {
+            actual.set_int(var, model.get_int(var));
+        }
+        let passed = satisfies_assumptions(&actual, assumptions) && self.expected.contains(&actual);
+        if !passed {
+            eprintln!("Unexpected SAT model: {actual:?}");
+        }
+        passed
+    }
+
+    fn check_unsat_core(&self, assumptions: &[Assumption], assumption_indices: &[usize]) -> bool {
+        // A core need not be minimal or have any particular order.
+        let core: Option<Vec<_>> = assumption_indices
+            .iter()
+            .map(|&i| assumptions.get(i).copied())
+            .collect();
+        let expected_sat = self.is_sat(assumptions);
+        let passed = !expected_sat && core.is_some_and(|core| !self.is_sat(&core));
+        if !passed {
+            eprintln!(
+                "Invalid UNSAT result: indices={assumption_indices:?}, expected_sat={expected_sat}"
+            );
+        }
+        passed
+    }
+
+    fn is_sat(&self, assumptions: &[Assumption]) -> bool {
+        self.expected
+            .iter()
+            .any(|a| satisfies_assumptions(a, assumptions))
+    }
+}
+
+fn satisfies_assumptions(assignment: &Assignment, assumptions: &[Assumption]) -> bool {
+    assumptions
+        .iter()
+        .all(|&(v, b)| assignment.get_bool(v) == Some(b))
 }
 
 struct ProblemGenerator<'a> {
