@@ -19,10 +19,52 @@ pub struct Gate {
     ord: Option<i32>,
 }
 
+/// Changes to the Slalom model that keep the set of answers. All of them are on by default;
+/// the switches are for tests and local A/B.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SlalomOptions {
+    /// Relate the direction of the loop to its inside and outside.
+    pub winding: bool,
+    /// Fix the gate count at the start cell and at the cell before it.
+    pub origin: bool,
+    /// Without numbered gates, leave out the direction and the gate counts altogether.
+    pub unordered: bool,
+}
+
+impl SlalomOptions {
+    /// The model as it was before these changes.
+    pub const PLAIN: SlalomOptions = SlalomOptions {
+        winding: false,
+        origin: false,
+        unordered: false,
+    };
+}
+
+impl Default for SlalomOptions {
+    fn default() -> Self {
+        SlalomOptions {
+            winding: true,
+            origin: true,
+            unordered: true,
+        }
+    }
+}
+
 pub fn solve_slalom(
     origin: (usize, usize),
     is_black: &[Vec<bool>],
     gates: &[Gate],
+) -> Option<graph::BoolGridEdgesIrrefutableFacts> {
+    solve_slalom_with_options(origin, is_black, gates, SlalomOptions::default())
+}
+
+#[doc(hidden)]
+pub fn solve_slalom_with_options(
+    origin: (usize, usize),
+    is_black: &[Vec<bool>],
+    gates: &[Gate],
+    options: SlalomOptions,
 ) -> Option<graph::BoolGridEdgesIrrefutableFacts> {
     let (h, w) = util::infer_shape(is_black);
 
@@ -34,6 +76,13 @@ pub fn solve_slalom(
 
     let passed = &graph::single_cycle_grid_edges(&mut solver, line);
     let gate_ord = &solver.int_var_2d((h, w), 0, gates.len() as i32);
+
+    // The order of the gates matters only when some gate has a number. Otherwise every loop
+    // through all the gates can be given a direction and gate counts that satisfy the
+    // constraints on them, so these constraints (and the variables) are not needed.
+    let origin_on_gate = gates.iter().any(|gate| gate.cells.contains(&origin));
+    let ordered =
+        !(options.unordered && !origin_on_gate && gates.iter().all(|gate| gate.ord.is_none()));
 
     let mut gate_id: Vec<Vec<Option<usize>>> = vec![vec![None; w]; h];
     for (i, gate) in gates.iter().enumerate() {
@@ -65,6 +114,12 @@ pub fn solve_slalom(
 
     for y in 0..h {
         for x in 0..w {
+            if is_black[y][x] {
+                solver.add_expr(!passed.at((y, x)));
+            }
+            if !ordered {
+                continue;
+            }
             let neighbors = passed.four_neighbor_indices((y, x));
             solver.add_expr(
                 count_true(
@@ -90,9 +145,6 @@ pub fn solve_slalom(
                 )
                 .eq(passed.at((y, x)).ite(1, 0)),
             );
-            if is_black[y][x] {
-                solver.add_expr(!passed.at((y, x)));
-            }
             if (y, x) == origin {
                 continue;
             }
@@ -119,6 +171,25 @@ pub fn solve_slalom(
         }
     }
 
+    if !ordered {
+        return solver.irrefutable_facts().map(|f| f.get(line));
+    }
+
+    if options.winding {
+        add_winding(&mut solver, line, line_dir, (h, w));
+    }
+    if options.origin && !origin_on_gate {
+        // The loop starts at the origin having passed no gate, and returns having passed all.
+        let (y, x) = origin;
+        solver.add_expr(gate_ord.at(origin).eq(0));
+        for (y2, x2) in passed.four_neighbor_indices(origin) {
+            solver.add_expr(
+                (line.at((y + y2, x + x2)) & (line_dir.at((y + y2, x + x2)) ^ ((y2, x2) < (y, x))))
+                    .imp(gate_ord.at((y2, x2)).eq(gates.len() as i32)),
+            );
+        }
+    }
+
     // auxiliary constraint
     for y0 in 0..h {
         for x0 in 0..w {
@@ -137,6 +208,53 @@ pub fn solve_slalom(
     }
 
     solver.irrefutable_facts().map(|f| f.get(line))
+}
+
+/// A simple closed curve has an inside and an outside. Give every grid corner an "inside" flag
+/// (the border is outside, and crossing a line flips it), then tie the direction of each line
+/// to the side on which the inside lies. This is the height function of the Numberlink flow
+/// constraints (`numlin/flow.rs`) for a single circulation without sources. It lets the
+/// direction, and with it the gate order, propagate across space instead of only along the loop:
+/// for example, two neighboring parallel lines must run in opposite directions.
+fn add_winding(
+    solver: &mut Solver,
+    line: &graph::BoolGridEdges,
+    line_dir: &graph::BoolGridEdges,
+    (h, w): (usize, usize),
+) {
+    let inside = &solver.bool_var_2d((h + 1, w + 1));
+    // Whether the inside lies to the left when moving along the loop.
+    let left = &solver.bool_var();
+    for y in 0..=h {
+        for x in 0..=w {
+            if y == 0 || x == 0 || y == h || x == w {
+                solver.add_expr(!inside.at((y, x)));
+            }
+        }
+    }
+    // `line_dir` is false on an edge that runs towards the larger cell (east or south).
+    for y in 0..h {
+        for x in 0..(w - 1) {
+            // Cells (y, x) and (y, x + 1): the corners on the north and south side of the edge.
+            let north = inside.at((y, x + 1));
+            let south = inside.at((y + 1, x + 1));
+            let edge = line.horizontal.at((y, x));
+            solver.add_expr(edge.iff(&north ^ &south));
+            // Moving east, north is on the left.
+            solver.add_expr(edge.imp(line_dir.horizontal.at((y, x)) ^ north.iff(left)));
+        }
+    }
+    for y in 0..(h - 1) {
+        for x in 0..w {
+            // Cells (y, x) and (y + 1, x): the corners on the west and east side of the edge.
+            let west = inside.at((y + 1, x));
+            let east = inside.at((y + 1, x + 1));
+            let edge = line.vertical.at((y, x));
+            solver.add_expr(edge.iff(&west ^ &east));
+            // Moving south, east is on the left.
+            solver.add_expr(edge.imp(line_dir.vertical.at((y, x)) ^ east.iff(left)));
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -563,6 +681,87 @@ mod tests {
         assert!(ans.is_some());
 
         // TODO: add expected answer
+    }
+
+    #[test]
+    fn test_slalom_options_keep_facts() {
+        let all = [
+            SlalomOptions::PLAIN,
+            SlalomOptions {
+                winding: true,
+                ..SlalomOptions::PLAIN
+            },
+            SlalomOptions {
+                origin: true,
+                ..SlalomOptions::PLAIN
+            },
+            SlalomOptions {
+                unordered: true,
+                ..SlalomOptions::PLAIN
+            },
+            SlalomOptions::default(),
+        ];
+
+        // Numbered gates, unique answer.
+        let (is_black, gates, origin) = problem_for_tests();
+        let plain = solve_slalom_with_options(origin, &is_black, &gates, SlalomOptions::PLAIN);
+        assert!(plain.is_some());
+        for options in all {
+            assert_eq!(
+                solve_slalom_with_options(origin, &is_black, &gates, options),
+                plain
+            );
+        }
+
+        // A single unnumbered gate on an open board: many answers in both directions.
+        let is_black = vec![vec![false; 5]; 4];
+        let gates = vec![Gate {
+            cells: vec![(1, 2), (2, 2)],
+            dir: GateDir::Vertical,
+            ord: None,
+        }];
+        for origin in [(0, 0), (3, 4), (1, 1)] {
+            let plain = solve_slalom_with_options(origin, &is_black, &gates, SlalomOptions::PLAIN);
+            assert!(plain.is_some());
+            for options in all {
+                assert_eq!(
+                    solve_slalom_with_options(origin, &is_black, &gates, options),
+                    plain
+                );
+            }
+        }
+
+        // The same board with the gate numbered: the order constraints stay.
+        let gates = vec![Gate {
+            cells: vec![(1, 2), (2, 2)],
+            dir: GateDir::Vertical,
+            ord: Some(1),
+        }];
+        let plain = solve_slalom_with_options((0, 0), &is_black, &gates, SlalomOptions::PLAIN);
+        assert!(plain.is_some());
+        for options in all {
+            assert_eq!(
+                solve_slalom_with_options((0, 0), &is_black, &gates, options),
+                plain
+            );
+        }
+
+        // No answer: a wall separates the gate from the origin.
+        let mut is_black = vec![vec![false; 5]; 4];
+        for row in is_black.iter_mut() {
+            row[1] = true;
+        }
+        let gates = vec![Gate {
+            cells: vec![(1, 3), (2, 3)],
+            dir: GateDir::Vertical,
+            ord: None,
+        }];
+        for options in all {
+            assert_eq!(
+                solve_slalom_with_options((0, 0), &is_black, &gates, options),
+                None
+            );
+        }
     }
 
     #[test]
