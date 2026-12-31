@@ -172,6 +172,26 @@ fn test_numlin_flow_with_custom_encoding_defaults() {
 }
 
 #[test]
+fn test_numlin_corner_chain_ending_at_clue() {
+    // The first two pairs can turn at (0, 0) and (1, 1) because the
+    // chain ends at (2, 2). Mirror to exercise both downward turns.
+    let mut problem = vec![
+        vec![None, Some(1), None, None],
+        vec![Some(1), None, Some(2), None],
+        vec![None, Some(2), Some(3), Some(3)],
+    ];
+    for x in [0, 3] {
+        let expected = enumerate_with_encoding(&problem, usize::MAX, Encoding::Reference);
+        assert!(expected.iter().any(|a| a.vertical[0][x]));
+        let actual = enumerate_with_encoding(&problem, usize::MAX, Encoding::PathWithFlow);
+        assert_eq!(answer_set(actual), answer_set(expected));
+        for row in &mut problem {
+            row.reverse();
+        }
+    }
+}
+
+#[test]
 fn test_numlin_flow_without_pairs() {
     // No heights are created. The empty edge pattern is the only answer.
     let problem = vec![vec![None; 4]; 4];

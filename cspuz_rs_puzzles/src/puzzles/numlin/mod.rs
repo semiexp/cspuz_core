@@ -41,6 +41,44 @@ pub fn enumerate_answers_numlin_impl(
     enumerate_with_encoding(clues, num_max_answers, encoding)
 }
 
+// A downward turn forces the same turn one step diagonally below it
+// until the chain hits a clue. Without such a clue it eventually hits a
+// forbidden boundary turn. Expose that consequence as a binary clause
+// at the start of the chain, before either edge has been chosen.
+fn forbid_dead_turns(
+    solver: &mut Solver,
+    clues: &[Vec<Option<i32>>],
+    lines: &graph::BoolGridEdges,
+) {
+    let (h, w) = util::infer_shape(clues);
+    // Store the bottommost clue row on each diagonal. Row zero also
+    // works as the sentinel since only clues strictly below count.
+    let mut down_left = vec![0; h + w - 1];
+    let mut down_right = vec![0; h + w - 1];
+    for (y, row) in clues.iter().enumerate() {
+        for (x, clue) in row.iter().enumerate() {
+            if clue.is_some() {
+                down_left[y + x] = y;
+                down_right[y + (w - 1 - x)] = y;
+            }
+        }
+    }
+
+    for y in 0..h - 1 {
+        for x in 0..w {
+            if clues[y][x].is_some() {
+                continue;
+            }
+            if x > 0 && down_left[y + x] <= y {
+                solver.add_expr(!(lines.horizontal.at((y, x - 1)) & lines.vertical.at((y, x))));
+            }
+            if x + 1 < w && down_right[y + (w - 1 - x)] <= y {
+                solver.add_expr(!(lines.horizontal.at((y, x)) & lines.vertical.at((y, x))));
+            }
+        }
+    }
+}
+
 fn enumerate_with_encoding(
     clues: &[Vec<Option<i32>>],
     num_max_answers: usize,
@@ -157,6 +195,9 @@ fn enumerate_with_encoding(
     );
 
     if encoding != Encoding::Reference {
+        if encoding == Encoding::PathWithFlow {
+            forbid_dead_turns(&mut solver, clues, &is_line);
+        }
         let mut values = vec![];
         for y in 0..h {
             for x in 0..(w - 1) {
