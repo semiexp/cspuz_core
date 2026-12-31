@@ -3,7 +3,7 @@ use cspuz_rs::graph;
 use cspuz_rs::serializer::{
     problem_to_url, url_to_problem, Choice, Combinator, Dict, Grid, HexInt, Optionalize, Spaces,
 };
-use cspuz_rs::solver::{any, Config, DecisionSolveOutcome, Solver};
+use cspuz_rs::solver::{all, any, Config, DecisionSolveOutcome, Solver};
 
 mod flow;
 mod propagator;
@@ -39,6 +39,105 @@ pub fn enumerate_answers_numlin_impl(
         Encoding::PathWithFlow
     };
     enumerate_with_encoding(clues, num_max_answers, encoding)
+}
+
+// A downward turn forces the same turn one step diagonally below it
+// until the chain hits a clue. Without such a clue it eventually hits a
+// forbidden boundary turn. Expose that consequence as a binary clause
+// at the start of the chain, before either edge has been chosen.
+fn forbid_dead_turns(
+    solver: &mut Solver,
+    clues: &[Vec<Option<i32>>],
+    lines: &graph::BoolGridEdges,
+) {
+    let (h, w) = util::infer_shape(clues);
+    // Store the bottommost clue row on each diagonal. Row zero also
+    // works as the sentinel since only clues strictly below count.
+    let mut down_left = vec![0; h + w - 1];
+    let mut down_right = vec![0; h + w - 1];
+    for (y, row) in clues.iter().enumerate() {
+        for (x, clue) in row.iter().enumerate() {
+            if clue.is_some() {
+                down_left[y + x] = y;
+                down_right[y + (w - 1 - x)] = y;
+            }
+        }
+    }
+
+    for y in 0..h - 1 {
+        for x in 0..w {
+            if clues[y][x].is_some() {
+                continue;
+            }
+            if x > 0 && down_left[y + x] <= y {
+                solver.add_expr(!(lines.horizontal.at((y, x - 1)) & lines.vertical.at((y, x))));
+            }
+            if x + 1 < w && down_right[y + (w - 1 - x)] <= y {
+                solver.add_expr(!(lines.horizontal.at((y, x)) & lines.vertical.at((y, x))));
+            }
+        }
+    }
+}
+
+// A U-shaped detour needs a clue in its inner wedge. Otherwise the
+// no-shortcut rule requires a used vertex between the arms. Such vertices
+// have degree two and cannot connect to the run or its arms, so they form
+// a shorter U inside the same wedge. Repeating leads to a 2x2 detour or
+// a single vertex with no second exit.
+fn forbid_empty_detours(
+    solver: &mut Solver,
+    clues: &[Vec<Option<i32>>],
+    lines: &graph::BoolGridEdges,
+) {
+    // Bound the number and size of redundant clauses on long, sparse boards.
+    const MAX_RUN: usize = 32;
+    let (h, w) = util::infer_shape(clues);
+    for y in 0..h {
+        for x in 0..w {
+            if clues[y][x].is_some() {
+                continue;
+            }
+            for horizontal in [true, false] {
+                // Local coordinates along the run and perpendicular to it.
+                let (start, end, row, rows, along, across) = if horizontal {
+                    (x, w, y, h, &lines.horizontal, &lines.vertical)
+                } else {
+                    (y, h, x, w, &lines.vertical, &lines.horizontal)
+                };
+                let pos = |i, j| if horizontal { (j, i) } else { (i, j) };
+                for positive in [true, false] {
+                    let depth = if positive { rows - 1 - row } else { row };
+                    if depth == 0 {
+                        continue;
+                    }
+                    let side = if positive { row } else { row - 1 };
+                    let mut edges = vec![across.at(pos(start, side))];
+                    for k in 1..=(end - 1 - start).min(MAX_RUN) {
+                        let last = start + k;
+                        let (r, c) = pos(last, row);
+                        if clues[r][c].is_some() {
+                            break;
+                        }
+                        // Extending to length k adds just the diagonal i+j=k
+                        // to the wedge 1 <= j <= min(i, k-i). Once a clue
+                        // enters the wedge it stays there for all longer runs.
+                        if (1..=depth.min(k / 2)).any(|j| {
+                            let (r, c) = pos(last - j, if positive { row + j } else { row - j });
+                            clues[r][c].is_some()
+                        }) {
+                            break;
+                        }
+                        edges.push(along.at(pos(last - 1, row)));
+                        if k >= 2 {
+                            // Length one is covered by the 2x2 rule.
+                            let arm = across.at(pos(last, side));
+                            solver.add_expr(!all(edges.iter().cloned().chain([arm])));
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn enumerate_with_encoding(
@@ -157,6 +256,10 @@ fn enumerate_with_encoding(
     );
 
     if encoding != Encoding::Reference {
+        if encoding == Encoding::PathWithFlow {
+            forbid_dead_turns(&mut solver, clues, &is_line);
+            forbid_empty_detours(&mut solver, clues, &is_line);
+        }
         let mut values = vec![];
         for y in 0..h {
             for x in 0..(w - 1) {
