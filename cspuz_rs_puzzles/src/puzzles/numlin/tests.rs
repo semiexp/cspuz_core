@@ -192,6 +192,60 @@ fn test_numlin_corner_chain_ending_at_clue() {
 }
 
 #[test]
+fn test_numlin_detour_wedge() {
+    // Isolate the new clauses on a length-four U in all four orientations.
+    // A clue at depth two permits the U, a clue outside the wedge does not.
+    for horizontal in [true, false] {
+        for positive in [true, false] {
+            for depth in [1, 2] {
+                for clue in [None, Some(1), Some(2)] {
+                    if depth == 1 && clue.is_some() {
+                        continue;
+                    }
+                    let (h, w) = if horizontal {
+                        (depth + 1, 5)
+                    } else {
+                        (5, depth + 1)
+                    };
+                    let mut problem = vec![vec![None; w]; h];
+                    let pos = |i, j| if horizontal { (j, i) } else { (i, j) };
+                    if let Some(i) = clue {
+                        let (y, x) = pos(i, if positive { depth } else { 0 });
+                        problem[y][x] = Some(1);
+                    }
+                    let mut solver = Solver::new();
+                    let lines = graph::GridEdges::new(&mut solver, (h - 1, w - 1));
+                    forbid_empty_detours(&mut solver, &problem, &lines);
+                    let (along, across) = if horizontal {
+                        (&lines.horizontal, &lines.vertical)
+                    } else {
+                        (&lines.vertical, &lines.horizontal)
+                    };
+                    for i in 0..4 {
+                        solver.add_expr(along.at(pos(i, if positive { 0 } else { depth })));
+                    }
+                    for i in [0, 4] {
+                        solver.add_expr(across.at(pos(i, if positive { 0 } else { depth - 1 })));
+                    }
+                    assert_eq!(solver.solve().is_some(), clue == Some(2));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn test_numlin_nested_detours() {
+    // The inner pair of 3s allows both surrounding paths to turn back.
+    let problem = deserialize_problem("https://puzz.link/p?numlin/6/3/l1j1g2332g").unwrap();
+    let expected = enumerate_with_encoding(&problem, usize::MAX, Encoding::Reference);
+    assert_eq!(expected.len(), 1);
+    assert!(expected[0].horizontal[0].iter().all(|&v| v));
+    let actual = enumerate_with_encoding(&problem, usize::MAX, Encoding::PathWithFlow);
+    assert_eq!(answer_set(actual), answer_set(expected));
+}
+
+#[test]
 fn test_numlin_flow_without_pairs() {
     // No heights are created. The empty edge pattern is the only answer.
     let problem = vec![vec![None; 4]; 4];
