@@ -825,8 +825,19 @@ impl BoardManager {
 
 struct SendaiShapeConstraint {
     board: BoardManager,
-    // Check only the closed cities (see `find_closed_city_without_twin`).
+    // Check only the closed cities, incrementally (see `find_inconsistency_incr`).
     closed_only: bool,
+    // cells whose unit has to be examined again
+    dirty: Vec<u32>,
+    is_dirty: Vec<bool>,
+    // witness[c]: the translation accepted for the closed unit whose first cell is c
+    witness: Vec<Option<(i32, i32)>>,
+    // claims[c]: first cells of the closed units whose accepted twin covers the cell c
+    claims: Vec<Vec<u32>>,
+    // unit_of[c] is valid if mark[c] == stamp
+    mark: Vec<u32>,
+    unit_of: Vec<u32>,
+    stamp: u32,
 }
 
 impl SimpleCustomConstraint for SendaiShapeConstraint {
@@ -843,13 +854,29 @@ impl SimpleCustomConstraint for SendaiShapeConstraint {
 
     fn notify(&mut self, index: usize, value: bool) {
         self.board.decide(index, value);
+        let (p, q) = self.border_cells(index);
+        for c in [p, q] {
+            self.touch(c);
+            // a twin that covers the cell may not fit any more
+            let keys = std::mem::take(&mut self.claims[c]);
+            for key in keys {
+                self.touch(key as usize);
+            }
+        }
     }
 
     fn undo(&mut self) {
+        let index = *self.board.decision_stack.last().unwrap();
+        let (p, q) = self.border_cells(index);
+        self.touch(p);
+        self.touch(q);
         self.board.undo();
     }
 
     fn find_inconsistency(&mut self) -> Option<Vec<(usize, bool)>> {
+        if self.closed_only {
+            return self.find_inconsistency_incr();
+        }
         let height = self.board.height;
         let width = self.board.width;
         let info = self.board.compute_board_info();
@@ -874,10 +901,6 @@ impl SimpleCustomConstraint for SendaiShapeConstraint {
                     return Some(ret);
                 }
             }
-        }
-
-        if self.closed_only {
-            return self.find_closed_city_without_twin(&info);
         }
 
         // For each unit, we must find the same shape in adjacent potential units (or the same potential unit)
@@ -1083,37 +1106,182 @@ impl SendaiShapeConstraint {
         SendaiShapeConstraint {
             board: BoardManager::new(h, w),
             closed_only,
+            dirty: (0..(h * w) as u32).collect(),
+            is_dirty: vec![true; h * w],
+            witness: vec![None; h * w],
+            claims: vec![vec![]; h * w],
+            mark: vec![0; h * w],
+            unit_of: vec![0; h * w],
+            stamp: 0,
         }
     }
 
-    /// Report a closed city (all its sides are walls) that cannot have a twin any more.
-    /// Unfinished cities are left to the twin clauses of `build_solver`.
-    fn find_closed_city_without_twin(&self, info: &BoardInfo) -> Option<Vec<(usize, bool)>> {
-        let height = self.board.height as i32;
-        let width = self.board.width as i32;
-        for i in 0..info.units.num_groups() {
-            let in_city = |y: i32, x: i32| {
-                0 <= y
-                    && y < height
-                    && 0 <= x
-                    && x < width
-                    && info.units.group_id[(y as usize, x as usize)] == i
-            };
-            if let Err(reason) = self.find_twin(&info.units[i], in_city) {
-                return Some(reason);
+    fn touch(&mut self, cell: usize) {
+        if !self.is_dirty[cell] {
+            self.is_dirty[cell] = true;
+            self.dirty.push(cell as u32);
+        }
+    }
+
+    // the two cells of a border
+    fn border_cells(&self, index: usize) -> (usize, usize) {
+        let (is_vertical, y, x) = self.board.idx_to_border(index);
+        let w = self.board.width;
+        if is_vertical {
+            (y * w + x, (y + 1) * w + x)
+        } else {
+            (y * w + x, y * w + x + 1)
+        }
+    }
+
+    /// Report a wall inside a unit, or a closed city (all its sides are walls) that cannot have a
+    /// twin any more. Unfinished cities are left to the twin clauses of `build_solver`.
+    /// Only the units that may have changed since the last successful check are examined: the
+    /// units of the cells whose borders were decided or undone, and the closed units whose
+    /// accepted twin covers such a cell. They are examined in row-major order, so the result is
+    /// the one that a check of the whole board would give.
+    fn find_inconsistency_incr(&mut self) -> Option<Vec<(usize, bool)>> {
+        if self.dirty.is_empty() {
+            return None;
+        }
+        let height = self.board.height;
+        let width = self.board.width;
+        // Reuse the component labels without clearing the entire grid on every check.
+        self.stamp = self.stamp.wrapping_add(1);
+        if self.stamp == 0 {
+            self.mark.fill(0);
+            self.stamp = 1;
+        }
+        let stamp = self.stamp;
+
+        // the units of the dirty cells
+        let mut units: Vec<Vec<(usize, usize)>> = vec![];
+        let mut stack = vec![];
+        for di in 0..self.dirty.len() {
+            let c = self.dirty[di] as usize;
+            if self.mark[c] == stamp {
+                continue;
+            }
+            let id = units.len() as u32;
+            let mut cells = vec![];
+            self.mark[c] = stamp;
+            self.unit_of[c] = id;
+            stack.push((c / width, c % width));
+            while let Some((y, x)) = stack.pop() {
+                cells.push((y, x));
+                let mut go = |y2: usize, x2: usize, border: Border| {
+                    let c2 = y2 * width + x2;
+                    if border == Border::Connected && self.mark[c2] != stamp {
+                        self.mark[c2] = stamp;
+                        self.unit_of[c2] = id;
+                        stack.push((y2, x2));
+                    }
+                };
+                if y > 0 {
+                    go(y - 1, x, self.board.vertical_borders[(y - 1, x)]);
+                }
+                if y < height - 1 {
+                    go(y + 1, x, self.board.vertical_borders[(y, x)]);
+                }
+                if x > 0 {
+                    go(y, x - 1, self.board.horizontal_borders[(y, x - 1)]);
+                }
+                if x < width - 1 {
+                    go(y, x + 1, self.board.horizontal_borders[(y, x)]);
+                }
+            }
+            cells.sort();
+            units.push(cells);
+        }
+        let unit_at = |s: &Self, y: usize, x: usize| -> u32 {
+            let c = y * width + x;
+            if s.mark[c] == stamp {
+                s.unit_of[c]
+            } else {
+                !0
+            }
+        };
+
+        // no extra wall (the first one in the order of the full check)
+        let mut extra: Option<(usize, usize, bool)> = None;
+        for (i, cells) in units.iter().enumerate() {
+            for &(y, x) in cells {
+                if y < height - 1
+                    && self.board.vertical_borders[(y, x)] == Border::Wall
+                    && unit_at(self, y + 1, x) == i as u32
+                {
+                    let cand = (y, x, false);
+                    if extra.map_or(true, |e| cand < e) {
+                        extra = Some(cand);
+                    }
+                }
+                if x < width - 1
+                    && self.board.horizontal_borders[(y, x)] == Border::Wall
+                    && unit_at(self, y, x + 1) == i as u32
+                {
+                    let cand = (y, x, true);
+                    if extra.map_or(true, |e| cand < e) {
+                        extra = Some(cand);
+                    }
+                }
             }
         }
+        if let Some((y, x, horizontal)) = extra {
+            if horizontal {
+                let mut ret = self.board.reason_for_path(y, x, y, x + 1);
+                ret.push((self.board.horizontal_idx(y, x), true));
+                return Some(ret);
+            } else {
+                let mut ret = self.board.reason_for_path(y, x, y + 1, x);
+                ret.push((self.board.vertical_idx(y, x), true));
+                return Some(ret);
+            }
+        }
+
+        let mut order: Vec<usize> = (0..units.len()).collect();
+        order.sort_by_key(|&i| units[i][0]);
+        for &i in &order {
+            let unit = &units[i];
+            let key = unit[0].0 * width + unit[0].1;
+            let in_city = |y: i32, x: i32| {
+                0 <= y
+                    && y < height as i32
+                    && 0 <= x
+                    && x < width as i32
+                    && unit_at(self, y as usize, x as usize) == i as u32
+            };
+            match self.find_twin(unit, in_city, self.witness[key]) {
+                Ok(None) => (),
+                Ok(Some((ty, tx))) => {
+                    self.witness[key] = Some((ty, tx));
+                    for &(y, x) in unit {
+                        let c = (y as i32 + ty) as usize * width + (x as i32 + tx) as usize;
+                        if !self.claims[c].contains(&(key as u32)) {
+                            self.claims[c].push(key as u32);
+                        }
+                    }
+                }
+                Err(reason) => return Some(reason),
+            }
+        }
+
+        for &c in &self.dirty {
+            self.is_dirty[c as usize] = false;
+        }
+        self.dirty.clear();
         None
     }
 
     /// `cells` are the cells of a unit (in row-major order) and `in_city` tells whether a cell is
     /// one of them. A closed unit is a complete city, so its twin is a translate of it that shares
     /// an edge with it. Returns `Ok(None)` if the unit is not closed yet, `Ok(Some(t))` if the
-    /// translate by `t` is still possible, and `Err(reason)` if no translate is.
+    /// translate by `t` is still possible, and `Err(reason)` if no translate is. `cached` is the
+    /// translation accepted last time; it is tried first.
     fn find_twin(
         &self,
         cells: &[(usize, usize)],
         in_city: impl Fn(i32, i32) -> bool,
+        cached: Option<(i32, i32)>,
     ) -> Result<Option<(i32, i32)>, Vec<(usize, bool)>> {
         let height = self.board.height as i32;
         let width = self.board.width as i32;
@@ -1184,6 +1352,12 @@ impl SendaiShapeConstraint {
             None
         };
 
+        if let Some((ty, tx)) = cached {
+            // the cached twin must still touch the city
+            if outer.iter().any(|&(oy, ox)| in_city(oy - ty, ox - tx)) && test(ty, tx).is_none() {
+                return Ok(Some((ty, tx)));
+            }
+        }
         // the translations that make the city touch itself
         let mut translations = std::collections::BTreeSet::new();
         for &(oy, ox) in &outer {
@@ -1308,47 +1482,45 @@ impl SimpleCustomConstraint for CityCountConstraint {
         let mut union_find = UnionFind::new(self.num_vertices);
 
         let mut num_max_components = self.num_vertices;
+        // A spanning forest alone proves that too many cities have been joined.
+        let mut forest = vec![];
         for (i, &(u, v)) in self.edges.iter().enumerate() {
             if self.borders[i] == Border::Connected {
                 if union_find.unite(u, v) {
+                    forest.push((i, false));
                     num_max_components -= 1;
                     if num_max_components < self.city_count {
-                        let mut reason = vec![];
-                        for j in 0..self.edges.len() {
-                            if self.borders[j] == Border::Connected {
-                                reason.push((j, false));
-                            }
-                        }
-                        return Some(reason);
+                        return Some(forest);
                     }
                 }
             }
         }
 
         let mut num_min_components = 0;
-        let mut visited = vec![false; self.num_vertices];
-
-        fn dfs(u: usize, visited: &mut [bool], adj: &[Vec<(usize, usize)>], borders: &[Border]) {
-            visited[u] = true;
-            for &(v, edge_idx) in &adj[u] {
-                if borders[edge_idx] != Border::Wall && !visited[v] {
-                    dfs(v, visited, adj, borders);
-                }
-            }
-        }
+        let mut comp = vec![!0usize; self.num_vertices];
 
         for i in 0..self.num_vertices {
-            if visited[i] {
+            if comp[i] != !0 {
                 continue;
             }
+            let mut stack = vec![i];
+            comp[i] = num_min_components;
+            while let Some(u) = stack.pop() {
+                for &(v, edge_idx) in &self.adj[u] {
+                    if self.borders[edge_idx] != Border::Wall && comp[v] == !0 {
+                        comp[v] = num_min_components;
+                        stack.push(v);
+                    }
+                }
+            }
             num_min_components += 1;
-            dfs(i, &mut visited, &self.adj, &self.borders);
         }
 
         if num_min_components > self.city_count {
+            // Only walls separating potential components are needed to prove the lower bound.
             let mut reason = vec![];
-            for i in 0..self.edges.len() {
-                if self.borders[i] == Border::Wall {
+            for (i, &(u, v)) in self.edges.iter().enumerate() {
+                if self.borders[i] == Border::Wall && comp[u] != comp[v] {
                     reason.push((i, true));
                 }
             }
